@@ -2,9 +2,9 @@
 
 ![OVERPRESSURE: Doors](art/workshop/Overpressure_Doors.png)
 
-OVERPRESSURE: Doors adds full physics to doors! Blow doors off hinges with breaches charges and watch them collide with the world and objects, they can also hit enemies and stun them.
+OVERPRESSURE: Doors adds full physics to doors! Blow doors off hinges with powerful breaches charges and watch them collide with the world and objects. Each charge has different effects!
 
-Kicking open doors makes them swing freely on its hinges, allowing to be pushed and moved by a character merely walking into them or bullets hitting the door and it also dynamically blocks line of sight, making those room entries a little more dynamic and dangerous when that door swings a little too far back!
+Kicking open doors makes them swing freely on its hinges, allowing to be pushed and moved by a character merely walking into them or bullets hitting the door and it also dynamically blocks line of sight, making those room entries a little more dynamic and dangerous when that door swings a little too far back! You also have the ability to pick the angle a door opens when you normally go to open it. 
 
 Requires dk2ml: https://github.com/gabrweu/doorkickers-modloader/
 
@@ -15,6 +15,8 @@ This is one part in the OVERPRESSURE mod series. Each mod can be used standalone
 Other mods in the OVERPRESSURE series:
 
 [OVERPRESSURE: Volumetric Smoke](https://steamcommunity.com/sharedfiles/filedetails/?id=3853384811)
+
+[ OVERPRESSURE: Drag](https://steamcommunity.com/sharedfiles/filedetails/?id=3856062039)
 
 This is fully AI coded, thanks Claude.
 
