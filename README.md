@@ -26,7 +26,3 @@ To build it, put this repo and overpressure-core (the shared engine and tools; n
 
 - [overpressure-drag](https://github.com/WaifuLiller/overpressure-drag)
 - [overpressure-smoke](https://github.com/WaifuLiller/overpressure-smoke)
-
----
-
-Published from the mods' working repo (cbf6663).
