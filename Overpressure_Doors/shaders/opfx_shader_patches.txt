@@ -1,0 +1,1888 @@
+@@opfx-shader-patches 1
+@@patch unified.frag storage buffer extension
+#version 140
+@@with
+#version 140
+#extension GL_ARB_shader_storage_buffer_object : require
+#pragma optionNV(unroll none)
+@@end
+@@patch unified.frag soft shadows
+float getHorizontalShadow(vec2 hL, float lightShadowT, float invLightRadiusSq)
+{
+	float shadow = 0.0;
+	float shadowAngle = atan(hL.x, hL.y) * 0.15915494309 + 0.5;
+	float hNormalisedDistance = saturate(dot(hL, hL) * invLightRadiusSq);
+
+	float s = shadowAngle;
+	float lightRange = texture(inTex14, vec2(s, lightShadowT)).r;
+	return saturate(1.0 - (hNormalisedDistance - (lightRange * lightRange )) / (0.015));
+}
+@@with
+#define OPFX_LIGHT_SIZE	0.30
+#define OPFX_SHADOW_TAPS	8
+#define OPFX_MAX_SPREAD	0.040
+#define OPFX_BOUNCE		0.22
+#define OPFX_HOTSPOT		0.5
+#define OPFX_LAMBERT		0.6
+uniform sampler2D opfxLFDir;
+uniform sampler2D opfxLF;
+uniform sampler2D opfxLFVis;
+uniform float opfxLFN;
+uniform vec4 opfxLFBox;
+uniform float opfxLightOn;
+#define OPFX_LF_BOUNCE		0.6
+#define OPFX_LF_WALL_STEP	0.30
+bool oaq=false;
+float ov=-1.0;
+uniform sampler2D opfxSun;
+uniform vec4 opfxSunInfo;
+float obr(vec3 p,vec3 n)
+{
+if(opfxSunInfo.y<0.5||opfxLFBox.z<=0.0)return 0.0;
+vec2 c=(p.xz+n.xz*OPFX_LF_WALL_STEP-opfxLFBox.xy)/opfxLFBox.zw;
+if(any(lessThan(c,vec2(0.0)))||any(greaterThan(c,vec2(1.0))))return 0.0;
+vec4 s=textureLod(opfxSun,c,0.0);
+if(s.a<0.02)return 0.0;
+float h=p.y+s.r/s.a*opfxSunInfo.x;
+return s.a*smoothstep(s.g-0.08,s.g+0.08,h)*(1.0-smoothstep(s.b-0.08,s.b+0.08,h));
+}
+uniform sampler2D opfxBlood;
+uniform float opfxBloodOn;
+uniform sampler2D opfxWet;
+uniform float opfxWetNow;
+#define OPFX_WET_DRY_S		120.0
+#define OPFX_WET_POWER		320.0
+#define OPFX_WET_SPEC		0.6
+#define OPFX_WET_SUN_POWER	24.0
+#define OPFX_WET_SUN		0.45
+#define OPFX_WET_FILM		0.03
+#define OPFX_WET_DEPTH		0.004
+float oe=0.0;
+float oc=0.0;
+vec3 oi=vec3(0.0);
+vec3 oq=vec3(0.0,1.0,0.0);
+float oh=0.0;
+float oO(ivec2 c,ivec2 sz)
+{
+float t=floor(texelFetch(opfxWet,clamp(c,ivec2(0),sz-1),0).r*255.0+0.5);
+if(t<0.5)return 0.0;
+float age=mod(opfxWetNow-t,254.0)*2.0;
+return 1.0-smoothstep(OPFX_WET_DRY_S*0.15,OPFX_WET_DRY_S,age);
+}
+float obk(vec2 uv)
+{
+if(opfxWetNow<0.5)return 0.0;
+ivec2 sz=textureSize(opfxWet,0);
+vec2 f=uv*vec2(sz)-0.5;ivec2 c=ivec2(floor(f));f-=floor(f);
+return mix(mix(oO(c,sz),oO(c+ivec2(1,0),sz),f.x),
+mix(oO(c+ivec2(0,1),sz),oO(c+ivec2(1,1),sz),f.x),f.y);
+}
+uniform vec4 opfxTune[2];
+vec4 oz(int i,vec4 d){vec4 t=opfxTune[i];return t==vec4(0.0)?d:t;}
+float ob(vec2 p)
+{
+vec3 p3=fract(vec3(p.xyx)*0.1031);
+p3+=dot(p3,p3.yzx+33.33);
+return fract((p3.x+p3.y)*p3.z);
+}
+float oa(vec2 x)
+{
+vec2 i=floor(x),f=fract(x);
+f=f*f*(3.0-2.0*f);
+return mix(mix(ob(i),ob(i+vec2(1.0,0.0)),f.x),mix(ob(i+vec2(0.0,1.0)),ob(i+vec2(1.0,1.0)),f.x),f.y);
+}
+uniform vec4 opfxSplat[128];
+uniform float opfxSplatN;
+uniform float opfxSplatTime;
+uniform vec4 opfxPool[64];
+uniform float opfxPoolN;
+uniform vec4 opfxTrail[96];
+uniform float opfxTrailN;
+uniform usampler2D opfxCells;
+uniform vec4 opfxCellBox;
+uniform sampler2D opfxBake;
+uniform sampler2D opfxBakeL;
+uniform vec4 opfxBakeInfo;
+#define OPFX_BAKE_HUE vec3(0.105, 0.04, 0.03)
+uvec4 oah=uvec4(0u),oT=uvec4(0u);
+bool ou=false,oap=false;
+void ox(vec2 p)
+{
+if(oap)return;
+oap=true;
+if(opfxCellBox.w<0.5)return;
+ivec2 sz=textureSize(opfxCells,0),c=ivec2(floor((p-opfxCellBox.xy)/opfxCellBox.z));
+ou=true;
+if(c.x<0||c.y<0||c.x*2+1>=sz.x||c.y>=sz.y)return;
+oah=texelFetch(opfxCells,ivec2(c.x*2,c.y),0);oT=texelFetch(opfxCells,ivec2(c.x*2+1,c.y),0);
+}
+uvec2 oaD(float n){return uvec2(n>=32.0?0xFFFFFFFFu:(1u<<uint(n))-1u,n>=64.0?0xFFFFFFFFu:(n>32.0?(1u<<uint(n-32.0))-1u:0u));}
+int oL(inout uint m){uint b=m&(~m+1u);m^=b;return int(log2(float(b))+0.5);}
+vec3 og(vec3 a,vec3 b,float k)
+{
+float h=clamp(0.5+0.5*(b.x-a.x)/k,0.0,1.0);
+vec3 r=mix(b,a,h);
+r.x-=k*h*(1.0-h);
+return r;
+}
+vec3 oy(vec2 p,vec2 c,float r,float e,vec2 t)
+{
+vec2 s=vec2(-t.y,t.x),d=p-c;
+vec2 l=vec2(dot(d,t),dot(d,s));
+l.x/=l.x>0.0?e:1.0+0.2*(e-1.0);
+float len=length(l);
+vec2 g=len>1e-6?l/len:vec2(1.0,0.0);
+return vec3(len-r,g.x*t+g.y*s);
+}
+vec3 oY(vec2 p,vec2 a,vec2 b,float ra,float rb)
+{
+vec2 pa=p-a,ba=b-a;
+float h=clamp(dot(pa,ba)/max(dot(ba,ba),1e-8),0.0,1.0);
+vec2 d=pa-ba*h;
+float l=length(d);
+return vec3(l-mix(ra,rb,h),l>1e-6?d/l:vec2(0.0));
+}
+float oay(float seed){return floor(fract(seed*7.31)*3.0);}
+vec3 obi(vec2 p,float seed,float cs)
+{
+vec3 d=vec3(1e3,1.0,0.0);
+for(int i=0;i<7;i++)
+{
+float fi=float(i);
+float a=ob(vec2(seed*91.7,fi))*6.2832,rr=i==0?0.0:cs*0.45*sqrt(ob(vec2(fi,seed*53.1)));
+vec2 c=vec2(cos(a),sin(a))*rr,pc=p-c;
+float r=cs*(i==0?0.75:0.3+0.22*ob(vec2(fi+3.1,seed*17.3)));
+float l=length(pc);
+d=og(d,vec3(l-r,l>1e-6?pc/l:vec2(1.0,0.0)),cs*0.3);
+}
+d.x+=((oa(p*16.0+seed*40.0)-0.5)*0.22+(oa(p*47.0+seed*13.0)-0.5)*0.1)*cs;
+return d;
+}
+vec3 oaV(vec2 p,float seed,float r0,float len,float fwd)
+{
+const float n=14.0;
+float s=floor(atan(p.y,p.x)/6.2832*n+0.5);
+vec3 d=vec3(1e3,1.0,0.0);
+for(int k=-1;k<=1;k++)
+{
+float si=s+float(k);
+vec2 hc=vec2(mod(si,n),seed*37.0);
+float aa=(si+(ob(hc+1.7)-0.5)*0.6)/n*6.2832;
+vec2 t=vec2(cos(aa),sin(aa));
+if(ob(hc)>0.62*(1.0+fwd*t.x))continue;
+float L=len*(0.35+0.65*ob(hc+2.3))*(1.0+fwd*max(t.x,0.0));
+float w=r0*(0.05+0.06*ob(hc+4.4));
+vec2 s2=vec2(-t.y,t.x);
+float al=dot(p,t);
+vec2 pp=p-s2*(0.25*w*sin(al*55.0+hc.x*2.3)+0.4*w*sin(al*17.0+hc.y));
+float br=0.55+0.35*ob(hc+3.1);
+vec2 A=t*r0*0.8,B=t*(r0*0.8+L*br),E=t*(r0*0.8+L);
+vec3 c=oY(pp,A,B,w*1.2,w*0.45);
+c=og(c,oy(pp,(A+B)*0.5,w*(1.0+0.6*ob(hc+5.9)),1.3,t),w*0.6);
+c=og(c,oy(p,E,w*(0.8+0.6*ob(hc+6.3)),1.0+1.5*fwd,t),w*0.3);
+d=og(d,c,0.008);
+}
+return d;
+}
+mat2 oac(float seed){float a=fract(seed*0.618)*6.2832,c=cos(a),s=sin(a);return mat2(c,s,-s,c);}
+vec3 oC(vec2 w,float seed,float cs,float dens,float rmax,float fwd)
+{
+mat2 rg=oac(seed);
+vec2 ci=floor(rg*w/cs);
+vec3 d=vec3(1e3,1.0,0.0);
+for(int j=-1;j<=1;j++)
+for(int i=-1;i<=1;i++)
+{
+vec2 cc=ci+vec2(float(i),float(j)),hs=cc+vec2(seed*113.0,seed*47.0);
+vec2 c=((cc+0.2+0.6*vec2(ob(hs+0.7),ob(hs+5.3)))*cs)*rg;
+float rad=length(c);
+vec2 t=rad>1e-4?c/rad:vec2(1.0,0.0);
+float P=dens*smoothstep(1.3,0.3,rad)*(1.0+fwd*t.x)/(1.0+0.5*fwd);
+if(rad<0.1||ob(hs)>P)continue;
+float h2=ob(hs+2.1);
+float r=rmax*(0.25+0.75*h2*h2)*(1.25-0.6*min(rad,1.25));
+float e=min(1.0+(0.3+1.8*fwd)*rad*(0.4+0.6*ob(hs+8.8)),cs*0.95/r);
+d=og(d,oy(w,c,r,e,t),r*0.4);
+float tl=min(r*(1.5+3.0*ob(hs+6.2))*e,cs*1.1-r*e);
+if(tl>r&&ob(hs+4.6)<0.2+0.6*fwd)
+{
+vec2 a=c+t*r*e*0.7;
+d=og(d,oY(w,a,a+t*tl,r*0.3,r*0.1),r*0.3);
+}
+}
+return d;
+}
+vec3 oaB(vec2 w,float seed)
+{
+float amp=0.05+0.1*ob(vec2(seed*29.0,1.0)),fr=2.5+3.0*ob(vec2(seed*31.0,2.0)),ph=seed*40.0;
+float bend=(ob(vec2(seed*11.0,3.0))-0.5)*0.5;
+const float sp=0.12;
+float i0=floor(w.x/sp+0.5);
+vec3 d=vec3(1e3,1.0,0.0);
+for(int k=-2;k<=2;k++)
+{
+float i=i0+float(k);
+if(i<-4.0||i>12.0||ob(vec2(i+0.75,seed*9.0))<0.2)continue;
+float x=(i+(ob(vec2(i,seed*7.0))-0.5)*0.5)*sp;
+float y=amp*sin(x*fr+ph)+0.4*amp*sin(x*fr*2.7+ph*1.3)+bend*x*x;
+float dy=amp*fr*cos(x*fr+ph)+1.08*amp*fr*cos(x*fr*2.7+ph*1.3)+2.0*bend*x;
+vec2 c=vec2(x,y+(ob(vec2(i+0.1,seed*2.0))-0.5)*0.04);
+vec2 t=normalize(vec2(1.0,dy));
+float h=ob(vec2(i+0.5,seed*3.0));
+float r=(0.022+0.06*h*h)*(1.1-0.03*i);
+d=og(d,oy(w,c,r,1.3+0.8*ob(vec2(i+0.3,seed)),t),r*0.5);
+if(i<12.0&&ob(vec2(i+0.25,seed*5.0))<0.4)
+{
+float xn=(i+1.0)*sp;
+vec2 cn=vec2(xn,amp*sin(xn*fr+ph)+0.4*amp*sin(xn*fr*2.7+ph*1.3)+bend*xn*xn);
+d=og(d,oY(w,c,c+(cn-c)*0.8,r*0.35,r*0.15),r*0.3);
+}
+}
+return d;
+}
+vec3 oba(vec2 w,float seed,float fwd)
+{
+const float cs=0.1;
+mat2 rg=oac(seed+0.25);
+vec2 ci=floor(rg*w/cs);
+vec3 d=vec3(1e3,1.0,0.0);
+for(int j=-1;j<=1;j++)
+for(int i=-1;i<=1;i++)
+{
+vec2 cc=ci+vec2(float(i),float(j)),hs=cc+vec2(seed*61.0,seed*23.0);
+vec2 c=((cc+0.2+0.6*vec2(ob(hs+1.9),ob(hs+6.1)))*cs)*rg;
+float m=1.0-length((c-vec2(0.1+0.12*fwd,0.0))/vec2(0.8+0.15*fwd,0.62))+(oa(c*4.5+seed*7.0)-0.5)*1.3;
+if(ob(hs)>m*1.8)continue;
+float h=ob(hs+3.7),rad=length(c);
+float r=cs*(0.2+0.6*h*h)*(0.4+0.9*clamp(m,0.0,1.0));
+float e=min(1.0+fwd*rad*2.0*ob(hs+8.2),cs*1.1/r);
+d=og(d,oy(w,c,r,e,rad>1e-4?c/rad:vec2(1.0,0.0)),r*0.7);
+}
+d.x+=((oa(w*38.0+seed*9.0)-0.5)*0.018+(oa(w*90.0+seed*3.0)-0.5)*0.008);
+return d;
+}
+float oM(vec2 w,float seed,float amt,float px,float cs,float r0,float r1)
+{
+mat2 rg=oac(seed+cs*7.0);
+vec2 g=rg*w,ci=floor(g/cs),hs=ci+vec2(seed*71.0,seed*29.0+cs*100.0);
+vec2 c=(ci+0.25+0.5*vec2(ob(hs+3.3),ob(hs+7.7)))*cs;
+if(ob(hs)>amt*smoothstep(1.45,0.15,length(c)))return 0.0;
+float h=ob(hs+9.1),r=r0+(r1-r0)*h*h;
+return clamp(0.5-(length(g-c)-r)/max(px,r),0.0,1.0)*min(1.0,max(2.0*r/max(px,1e-4),0.4));
+}
+vec3 oaz(vec2 w,float seed,float kind,float fwd)
+{
+if(kind<0.5)return obi(w+vec2(0.1*fwd,0.0),seed,0.34);
+if(kind>1.5)return vec3(1e3,1.0,0.0);
+vec3 d=oba(w,seed,fwd);
+if(fract(seed*3.7)<0.2)d=og(d,oaB(w,seed),0.03);
+return d;
+}
+float oad(float st){return clamp(0.55+0.45*st,1.0,2.8);}
+vec4 oa9(vec2 u,float st,float seed,float px,float dk)
+{
+float sx=oad(st),fwd=clamp((st-1.0)*0.45,0.0,0.9);
+vec2 w=vec2(u.x/sx,u.y);
+if(dot(w,w)>2.0)return vec4(0.0);
+float kind=oay(seed),m;
+vec3 d=oaz(w,seed,kind,fwd);
+if(kind<0.5)
+{
+d=og(d,oaV(w,seed,0.34,0.14,fwd),0.015);
+d=og(d,oC(w,seed,0.065,0.9*dk,0.026,fwd),0.01);
+m=oM(w,seed,0.6*dk,px,0.03,0.002,0.007);
+}
+else if(kind<1.5)
+{
+d=og(d,oC(w,seed,0.08,0.75*dk,0.03,fwd),0.01);
+m=oM(w,seed,0.45*dk,px,0.03,0.002,0.007);
+}
+else
+{
+d=oC(w,seed,0.1,0.45*dk,0.022,fwd);
+m=max(oM(w,seed,dk,px,0.02,0.002,0.005),oM(w,seed+0.37,0.85*dk,px,0.05,0.005,0.0125));
+}
+float cover=clamp(0.5-d.x/max(px,1e-4),0.0,1.0);
+float thick=sqrt(clamp(-d.x/(kind<0.5?0.09:0.07),0.0,1.0))*cover;
+vec2 g=vec2(d.y/sx,d.z);
+float gl=length(g);
+return vec4(max(cover,m*0.9),thick,gl>1e-6?g/gl:vec2(0.0));
+}
+float obj(vec2 q,float R,float seed,float age,float lenK,float st,vec2 sd,vec2 sp,float W,out vec2 g)
+{
+g=vec2(0.0);
+float kind=oay(seed);
+if(kind>1.5)return 0.0;
+const float CW=0.016;
+float col=floor(q.x/CW);
+vec2 hc=vec2(col,seed*1.7);
+if(ob(hc)>0.6)return 0.0;
+float x0=(col+0.3+0.4*ob(hc+1.3))*CW;
+float y0=R*0.5*(ob(hc+2.9)-0.6);
+vec2 o=vec2(x0,y0);
+vec2 w=vec2(dot(o,sd)/oad(st),dot(o,sp)/W)/R;
+float amt=clamp(-oaz(w,seed,kind,0.0).x/0.1,0.0,1.0);
+if(amt<0.05)return 0.0;
+float maxLen=R*(0.3+1.7*ob(hc+4.1)*amt)*lenK*(kind<0.5?1.3:1.0);
+float len=maxLen*(1.0-exp(-age/(1.5+3.0*ob(hc+6.7))));
+float dy=y0-q.y;
+float wd=(0.0018+0.0025*ob(hc+8.3))*(1.0-0.35*clamp(dy/max(maxLen,1e-3),0.0,1.0));
+float xc=x0+0.0015*sin(dy*35.0+seed);
+float dr=0.0;
+if(dy>=0.0&&dy<=len){dr=smoothstep(wd,wd*0.5,abs(q.x-xc));g=vec2(clamp((q.x-xc)/wd,-1.0,1.0),0.0);}
+vec2 bd=vec2(q.x-xc,q.y-(y0-len));
+bd.y*=bd.y<0.0?0.8:1.6;
+float bl=length(bd),bw=wd*1.9;
+float b=smoothstep(bw,bw*0.6,bl);
+if(b>dr){dr=b;g=bl>1e-6?bd/bl*smoothstep(0.0,bw,bl):vec2(0.0);}
+return dr;
+}
+vec4 oaU(vec2 p,float r,float rm,float seed,float px)
+{
+float g=clamp(r/rm,0.0,1.2);
+vec2 w=p/rm;
+float l0=length(w);
+vec3 d=vec3(l0-0.55*g,l0>1e-6?w/l0:vec2(1.0,0.0));
+for(int i=0;i<4;i++)
+{
+float fi=float(i),a=ob(vec2(seed*13.1,fi))*6.2832;
+vec2 t=vec2(cos(a),sin(a)),pc=w-t*(0.35+0.3*ob(vec2(fi,seed*7.7)))*g;
+float l=length(pc);
+d=og(d,vec3(l-(0.3+0.2*ob(vec2(fi+2.0,seed*3.3)))*g,l>1e-6?pc/l:t),0.12*g+0.01);
+}
+for(int j=0;j<2;j++)
+{
+float fj=float(j),a=ob(vec2(seed*5.3,fj+9.0))*6.2832;
+vec2 t=vec2(cos(a),sin(a));
+float L=smoothstep(0.35,1.0,g)*(0.5+0.5*ob(vec2(fj,seed*2.9))),wd=0.11*g;
+d=og(d,oY(w,t*0.3*g,t*(0.3*g+L),wd,wd*0.55),0.08*g+0.01);
+}
+d.x+=((oa(w*7.0+seed*31.0)-0.5)*0.12+(oa(w*23.0+seed*17.0)-0.5)*0.04)*(0.25+0.75*g);
+d=og(d,oC(w,seed,0.12,0.3,0.028,0.0),0.01);
+float dm=d.x*rm;
+return vec4(clamp(0.5-dm/max(px,1e-4),0.0,1.0),smoothstep(0.0,0.03,-dm),d.yz);
+}
+vec3 oaN(float depth,float age,vec2 p,out float wet)
+{
+float dry=clamp((age-60.0*depth)/120.0,0.0,1.0);
+wet=1.0-dry;
+float var=oa(p*9.0)*0.6+oa(p*31.0)*0.4;
+vec3 fresh=mix(vec3(0.28,0.014,0.009),vec3(0.15,0.008,0.006)*(0.75+0.5*var),smoothstep(0.0,0.6,depth));
+float skin=oa(p*60.0)*0.6+oa(p*160.0)*0.4;
+vec3 dried=mix(vec3(0.05,0.016,0.011),vec3(0.14,0.04,0.025)*(0.8+0.4*skin),smoothstep(0.15,0.55,depth));
+return mix(fresh,dried,dry);
+}
+vec4 obd(vec2 p,vec4 A,vec4 B)
+{
+vec2 ab=A.zw-A.xy,pa=p-A.xy;
+float L=max(length(ab),1e-4);
+vec2 t=L>1e-3?ab/L:vec2(1.0,0.0);
+float h=dot(pa,t),x=dot(pa,vec2(-t.y,t.x)),out_=max(max(-h,h-L),0.0);
+float past=B.x<1e-3?max(-h,0.0):0.0;
+if(B.w>0.5)past=max(past,h-L);
+return vec4(x,B.x+clamp(h,0.0,L),abs(x)+2.0*out_,past);
+}
+vec3 oaY(float x,float s,float seed,float px)
+{
+float xc=x-(oa(vec2(s*0.7,seed+2.0))-0.5)*0.12,ax=abs(xc);
+float W=0.11+0.08*oa(vec2(s*0.9,seed));
+if(ax>W+0.1)return vec3(0.0);
+vec2 q=vec2(xc,s);
+float b1=oa(q*vec2(13.0,4.5)+seed),b2=oa(q*vec2(31.0,12.0)+seed*3.0);
+float sm=b1*0.5+b2*0.3+oa(q*vec2(75.0,32.0)+seed*5.0)*0.2;
+float grain=oa(q*260.0+seed*7.0);
+float amt=0.3+0.5*exp(-s/2.0)+0.3*exp(-ax*ax/0.005)+0.9*(oa(vec2(xc*5.0,s*1.1+seed))-0.5);
+float edge=W*(0.5+0.6*b1+0.4*b2);
+float band=smoothstep(edge,edge-max(0.05,px),ax);
+float film=band*smoothstep(0.15,0.6,amt*(0.4+1.2*sm));
+float k=smoothstep(0.82-0.4*amt,1.0-0.35*amt,sm);
+float cover=film*(0.2+0.8*k)*(0.55+0.45*grain),depth=film*k*clamp(amt,0.0,1.0);
+vec2 cq=q/0.06,ci=floor(cq-0.5);
+for(int j=0;j<2;j++)
+for(int i=0;i<2;i++)
+{
+vec2 cc=ci+vec2(float(i),float(j)),hs=cc+seed*13.0;
+if(ob(hs)>0.12*clamp(amt,0.0,1.0)*band)continue;
+vec2 c=cc+0.25+0.5*vec2(ob(hs+1.3),ob(hs+4.1));
+float r=0.1+0.2*ob(hs+2.7),l=length((cq-c)*vec2(1.0,0.65))+(oa(cq*9.0+seed)-0.5)*r*0.8;
+float cl=clamp(0.5-(l-r)*0.06/max(px,1e-3),0.0,1.0);
+cover=max(cover,cl);depth=max(depth,cl*0.9);
+}
+vec2 fq=q/0.025,fi=floor(fq),fh=fi+seed*29.0;
+vec2 fc=fi+0.3+0.4*vec2(ob(fh+3.3),ob(fh+6.6));
+if(ob(fh)<0.35*smoothstep(W+0.1,W*0.6,ax)*clamp(amt+0.3,0.0,1.0))
+{
+float r=0.08+0.12*ob(fh+9.9);
+cover=max(cover,clamp(0.5-(length(fq-fc)-r)*0.025/max(px,1e-3),0.0,1.0)*min(1.0,max(2.0*r*0.025/max(px,1e-4),0.4)));
+}
+return vec3(cover,depth,(b2-oa(q*vec2(31.0,12.0)+seed*3.0+vec2(0.4,0.0)))*4.0*depth);
+}
+vec3 oaC(float depth,float age,float lum,out float wet)
+{
+float dry=clamp((age-30.0*depth)/120.0,0.0,1.0);
+wet=1.0-dry;
+vec3 stain=(0.22+0.25*lum)*mix(vec3(0.62,0.07,0.05),vec3(0.42,0.16,0.12),dry);
+return mix(stain,mix(vec3(0.13,0.008,0.006),vec3(0.075,0.025,0.018),dry),clamp(0.3+0.8*depth,0.0,1.0));
+}
+uniform sampler2D opfxTread;
+uniform float opfxTreadOn;
+float ol=0.01;
+float op=0.0;
+float oZ=0.0;
+vec3 oS=vec3(0.0);
+uniform sampler2D opfxPrints;
+uniform float opfxPrintsOn;
+float oa2(vec2 p,vec2 uv,out float dusty)
+{
+dusty=0.0;
+ivec2 sz=textureSize(opfxPrints,0);
+ivec2 ci=clamp(ivec2(uv*vec2(sz)),ivec2(0),sz-1);
+vec4 t=texelFetch(opfxPrints,ci,0);
+if(t.r<=0.0)return 0.0;
+float r8=floor(t.r*255.0+0.5);
+float side=mod(r8,2.0)>0.5?1.0:-1.0;
+dusty=mod(floor(r8*0.5),2.0);
+float str=floor(r8*0.25)/63.0;
+float ang=t.g*6.2831853;
+vec2 h=vec2(cos(ang),sin(ang));
+vec2 ctr=opfxLFBox.xy+(vec2(ci)+0.5)*(opfxLFBox.zw/vec2(sz))+(t.ba*255.0-127.5)/127.5*0.25;
+vec2 d=p-ctr;
+vec2 q=vec2(dot(d,h),dot(d,vec2(-h.y,h.x))*side);
+if(opfxTreadOn>0.5)
+{
+vec2 tuv=vec2(q.x/0.30+0.5,0.5-q.y/0.15);
+if(any(lessThan(tuv,vec2(0.0)))||any(greaterThan(tuv,vec2(1.0))))return 0.0;
+vec4 tr=textureLod(opfxTread,tuv,clamp(log2(ol*512.0/0.30),0.0,5.0));
+if(tr.r<=0.01)return 0.0;
+float pt=oa(p*30.0);
+float fl=smoothstep(0.15,0.5,pt*0.5+str*0.8-0.15);
+return tr.r*fl*max(0.15+0.85*tr.g,tr.b*0.9)*(0.45+0.5*str);
+}
+float e1=length((q-vec2(0.045,0.006))/vec2(0.088,0.046));
+float e2=length((q-vec2(-0.088,0.004))/vec2(0.042,0.036));
+float e3=length((q-vec2(-0.040,0.020))/vec2(0.050,0.016));
+float em=min(min(e1,e2),e3);
+float m=1.0-smoothstep(0.82,1.0,em);
+if(m<=0.0)return 0.0;
+float bars=smoothstep(0.25,0.55,abs(fract(q.x*38.0)-0.5)*2.0);
+float lugs=oa(q*vec2(70.0,55.0)+ctr*13.0);
+float tread=smoothstep(0.35,0.65,0.75*bars+0.35*lugs);
+float patchy=oa(p*30.0);
+float fill=smoothstep(0.15,0.5,patchy*0.5+str*0.8-0.15);
+float rim=smoothstep(0.62,0.9,em);
+float ink=fill*max(0.15+0.85*tread,rim*0.9);
+return m*ink*(0.45+0.5*str);
+}
+uniform sampler2D opfxDust;
+uniform float opfxDustOn;
+float oI(vec2 p,vec2 uv)
+{
+vec4 s=textureLod(opfxBlood,uv,0.0);
+float blot=smoothstep(0.15,0.6,s.a*(0.6+0.8*oa(p*9.0)));
+float film=smoothstep(0.03,0.35,s.r)*0.35;
+float dz=0.0,f=opfxPrintsOn>0.5?oa2(p,uv,dz):0.0;
+if(dz>0.5)f=0.0;
+return max(blot,film)*(1.0-0.6*f);
+}
+void oaT(inout vec4 c,vec2 p,float fp)
+{
+if(opfxPoolN<0.5)return;
+float cov=0.0,dep=0.0,age=0.0;
+vec2 g=vec2(0.0),o=vec2(0.0);
+ox(p);
+uint m=ou?oah.z:oaD(opfxPoolN).x;
+while(m!=0u)
+{
+int i=oL(m);
+vec4 A=opfxPool[2*i],B=opfxPool[2*i+1];
+vec2 d=p-A.xy;
+if(dot(d,d)>B.y*B.y*2.0)continue;
+vec4 s=oaU(d,A.z,B.y,A.w,ol);
+if(s.x>cov){cov=s.x;dep=s.y;g=s.zw;age=max(opfxSplatTime-B.x,0.0);o=d;}
+}
+if(cov<=0.0)return;
+cov*=1.0-0.5*fp;
+float wet;
+vec3 col=oaN(dep,age,o,wet);
+vec4 oJ=oz(1,vec4(0.95,0.97,1.0,1.0));
+c.rgb=mix(c.rgb,col*oJ.w,cov*(0.8+0.2*dep)*oJ.y);
+if(wet>0.01)
+{
+float sl=(2.0*(1.0-dep)*(1.0-dep)+0.03)*cov;
+oc=max(oc,wet);
+oe=max(oe,wet*cov);
+oq=normalize(vec3(g.x*sl+(oa(p*23.0)-0.5)*0.04,1.0,g.y*sl+(oa(p*23.0+17.0)-0.5)*0.04));
+oh=OPFX_WET_FILM;
+}
+}
+float om=1e3,os=1e3;
+vec4 oan=vec4(0.0),oaf=vec4(0.0),oaa=vec4(0.0),oae=vec4(0.0);
+vec2 oao=vec2(1.0,0.0);
+void oaX(vec2 p)
+{
+ox(p);
+uvec2 ms=ou?uvec2(oah.w,oT.x):oaD(opfxTrailN);
+for(int k=0;k<2;k++)
+for(uint m=k==0?ms.x:ms.y;m!=0u;)
+{
+int i=oL(m)+32*k;
+vec4 A=opfxTrail[2*i],B=opfxTrail[2*i+1];
+vec4 r=obd(p,A,B);
+if(r.z<om){os=om;oaf=oan;oae=oaa;om=r.z;oan=r;oaa=B;oao=normalize(A.zw-A.xy+vec2(1e-5,0.0));}
+else if(r.z<os){os=r.z;oaf=r;oae=B;}
+}
+}
+vec3 oaA(vec4 q,float seed)
+{
+return oaY(q.x,q.y,seed,ol)*smoothstep(0.1,0.0,q.w+(oa(vec2(q.x*40.0,seed))-0.5)*0.08);
+}
+void oaW(inout vec4 c,vec2 p)
+{
+if(om>0.3)return;
+vec3 k=oaA(oan,oaa.z);
+float d=os-om;
+if(d<0.04)k=mix(oaA(oaf,oae.z),k,0.5+12.5*d);
+if(k.x<=0.0)return;
+float wet;
+vec3 col=oaC(k.y,max(opfxSplatTime-oaa.y,0.0),dot(c.rgb,vec3(0.3,0.55,0.15)),wet);
+vec4 oJ=oz(1,vec4(0.95,0.97,1.0,1.0));
+c.rgb=mix(c.rgb,col*oJ.w,k.x*oJ.y);
+if(wet>0.01)
+{
+vec2 g=vec2(-oao.y,oao.x)*k.z;
+oc=max(oc,wet);
+oe=max(oe,wet*k.x);
+oq=normalize(vec3(g.x,1.0,g.y));
+oh=OPFX_WET_FILM;
+}
+}
+vec4 oas=vec4(0.0,0.0,0.0,1.0),ot=vec4(0.0,1.0,0.0,0.0);
+vec3 oH=vec3(0.0);
+void obe(vec2 p)
+{
+ox(p);
+if(!ou||oT.y==0u)return;
+float s=float(oT.y-1u),per=opfxBakeInfo.x;
+vec2 slot=vec2(mod(s,per),floor(s/per)),f=fract((p-opfxCellBox.xy)/opfxCellBox.z);
+vec2 uv=(slot*opfxBakeInfo.y+(opfxBakeInfo.y-opfxBakeInfo.z)*0.5+f*opfxBakeInfo.z)/opfxBakeInfo.w;
+float lod=max(log2(ol*opfxBakeInfo.z/opfxCellBox.z),0.0);
+oas=textureLod(opfxBake,uv,lod);ot=textureLod(opfxBakeL,uv,lod);oH=vec3(uv,lod);
+}
+void oP(inout vec4 c,vec2 p,float fp)
+{
+c.rgb=c.rgb*oas.a+oas.rgb*0.5+dot(c.rgb,vec3(0.3,0.55,0.15))*ot.r*OPFX_BAKE_HUE;
+if(ot.b>0.01)
+{
+const float e=0.02;
+float du=e/opfxCellBox.z*opfxBakeInfo.z/opfxBakeInfo.w;
+vec2 g=vec2(textureLod(opfxBakeL,oH.xy+vec2(du,0.0),oH.z).b,textureLod(opfxBakeL,oH.xy+vec2(0.0,du),oH.z).b)-ot.b;
+g*=OPFX_WET_DEPTH/e;
+oc=max(oc,ot.b);oe=max(oe,ot.b);
+oq=normalize(vec3(-g.x,1.0,-g.y));oh=OPFX_WET_FILM;
+}
+oaW(c,p);oaT(c,p,fp);
+}
+void oaE(inout vec4 c,vec3 p,vec3 n)
+{
+oe=0.0;oc=0.0;oi=vec3(0.0);oh=0.0;
+if(opfxLFBox.z<=0.0||n.y<0.7||p.y>0.035||(opfxBloodOn<0.5&&opfxDustOn<0.5&&opfxWetNow<0.5&&opfxPoolN<0.5&&opfxTrailN<0.5&&opfxCellBox.w<0.5))return;
+vec2 uv=(p.xz-opfxLFBox.xy)/opfxLFBox.zw;
+if(any(lessThan(uv,vec2(0.0)))||any(greaterThan(uv,vec2(1.0))))return;
+float dusty=0.0;
+float fp=opfxPrintsOn>0.5?oa2(p.xz,uv,dusty):0.0;
+if(opfxDustOn>0.5){
+float dm=textureLod(opfxDust,uv,0.0).r;
+float grain=oa(p.xz*14.0)*0.6+oa(p.xz*55.0)*0.4;
+float dc=smoothstep(0.04,0.7,dm*(0.55+0.9*grain));
+float dp=dusty>0.5?fp:0.0;
+float dcover=dc*(1.0-dp*0.9)+(1.0-dc)*dp*0.5;
+vec3 dcol=mix(vec3(0.56,0.53,0.48),vec3(0.68,0.65,0.59),grain);
+c.rgb=mix(c.rgb,dcol,dcover*0.75);
+if(dusty>0.5)fp=0.0;
+}
+oc=obk(uv);
+if(oc>0.01)
+{
+oq=normalize(vec3((oa(p.xz*23.0)-0.5)*0.04,1.0,(oa(p.xz*23.0+17.0)-0.5)*0.04));
+oh=OPFX_WET_FILM;
+}
+else oc=0.0;
+if(opfxDustOn>0.5)
+{
+float gm=textureLod(opfxDust,uv,0.0).g;
+if(gm>0.02)
+{
+vec2 q=p.xz*30.0,ci=floor(q);
+float h1=ob(ci),h2=ob(ci+17.3);
+if(h1<gm*0.75)
+{
+vec2 f=fract(q)-0.5-(vec2(h2,ob(ci+5.1))-0.5)*0.4;
+float an=h2*6.2832;vec2 ax=vec2(cos(an),sin(an));
+vec2 s=vec2(dot(f,ax),dot(f,vec2(-ax.y,ax.x)))*vec2(1.0,1.6+h1*2.0);
+float sh=1.0-smoothstep(0.16+0.12*h2,0.22+0.12*h2,abs(s.x)+abs(s.y)*0.8);
+if(sh>0.0)
+{
+c.rgb=mix(c.rgb,c.rgb*0.75+vec3(0.16,0.18,0.19),sh*0.7);
+oc=1.0;
+oq=normalize(vec3((h1-0.5)*0.5,1.0,(h2-0.5)*0.5));
+oe=max(oe,sh);
+oh=0.06;
+}
+}
+}
+vec2 rb=textureLod(opfxDust,uv,0.0).ba;
+float rm=max(rb.x,rb.y);
+if(rm>0.02)
+{
+bool wd=rb.y>rb.x;
+vec3 tone=wd?vec3(0.58,0.44,0.28):vec3(0.66,0.64,0.60);
+float gr=oa(p.xz*38.0);
+c.rgb=mix(c.rgb,tone*(0.7+0.3*gr),smoothstep(0.05,0.9,rm*(0.4+gr))*0.5);
+vec2 q=p.xz*26.0,ci=floor(q);
+float h1=ob(ci+3.7),h2=ob(ci+11.9);
+if(h1<rm*0.85)
+{
+vec2 f=fract(q)-0.5-(vec2(h2,ob(ci+8.3))-0.5)*0.35;
+float an=h2*6.2832;vec2 ax=vec2(cos(an),sin(an)),k=wd?vec2(0.6,2.8):vec2(1.0,1.1+h1);
+float sz=0.15+0.17*h2;
+vec2 s0=vec2(dot(f,ax),dot(f,vec2(-ax.y,ax.x)))*k,s1=vec2(dot(f+0.06,ax),dot(f+0.06,vec2(-ax.y,ax.x)))*k;
+float m0=max(abs(s0.x),abs(s0.y))*0.5+(abs(s0.x)+abs(s0.y))*0.5;
+float ch=1.0-smoothstep(sz-0.03,sz,m0);
+float sd=1.0-smoothstep(sz-0.05,sz+0.05,max(abs(s1.x),abs(s1.y))*0.5+(abs(s1.x)+abs(s1.y))*0.5);
+vec2 fd=abs(s0.x)>abs(s0.y)?vec2(sign(s0.x),0.0):vec2(0.0,sign(s0.y));
+vec2 fw=fd.x*ax+fd.y*vec2(-ax.y,ax.x);
+float lit=0.9-0.35*dot(fw,vec2(0.7071))*smoothstep(0.0,sz,m0)+0.15*(1.0-m0/sz);
+c.rgb*=1.0-0.55*sd*(1.0-ch);
+c.rgb=mix(c.rgb,tone*(0.75+0.4*h1)*lit,ch);
+}
+}
+}
+if(opfxTrailN>0.5)oaX(p.xz);
+obe(p.xz);
+if(opfxBloodOn<0.5){oP(c,p.xz,fp);return;}
+vec4 s=textureLod(opfxBlood,uv,0.0);
+float amt=s.r*smoothstep(0.26,0.4,om)*ot.g,pool=s.a;
+if(amt<0.01&&pool<0.01&&fp<0.01){oP(c,p.xz,fp);return;}
+vec2 d=s.gb*2.0-1.0;
+float dl=length(d);
+d=dl>0.05?d/dl:vec2(1.0,0.0);
+vec2 q=vec2(dot(p.xz,d),dot(p.xz,vec2(-d.y,d.x)));
+float l1=oa(vec2(q.y*45.0,q.x*0.8));
+float l2=oa(vec2(q.y*110.0,q.x*2.5));
+float gaps=oa(vec2(q.x*4.0,q.y*12.0));
+float edge=smoothstep(0.03,0.35,amt*(0.7+0.6*l1));
+float streak=smoothstep(0.42,0.75,0.6*l1+0.4*l2)*smoothstep(0.25,0.6,gaps+amt*0.5-0.2);
+float smear=streak*edge+0.22*edge*l1;
+float blot=smoothstep(0.15,0.6,pool*(0.6+0.8*oa(p.xz*9.0)));
+blot*=1.0-0.45*fp;
+float cover=clamp(max(max(smear,blot),fp),0.0,1.0);
+float wet=oc;
+float lum=dot(c.rgb,vec3(0.3,0.55,0.15));
+vec3 stain=(0.22+0.25*lum)*mix(vec3(0.42,0.16,0.12),vec3(0.62,0.07,0.05),wet);
+vec3 deep=mix(vec3(0.075,0.025,0.018),vec3(0.13,0.008,0.006),wet);
+vec3 col=mix(stain,deep,clamp(0.45+0.5*streak*amt+1.0*blot+0.4*fp,0.0,1.0));
+vec4 oJ=oz(1,vec4(0.95,0.97,1.0,1.0));
+c.rgb=mix(c.rgb,col*oJ.w,cover*oJ.y);
+oe=wet*cover;
+if(wet>0.01&&cover>0.01)
+{
+const float e=0.025;
+vec2 tx=vec2(e,0.0)/opfxLFBox.zw,tz=vec2(0.0,e)/opfxLFBox.zw;
+float h0=oI(p.xz,uv);
+float hx=oI(p.xz+vec2(e,0.0),uv+tx),hz=oI(p.xz+vec2(0.0,e),uv+tz);
+vec2 g=vec2(hx-h0,hz-h0)*(OPFX_WET_DEPTH/e);
+oq=normalize(vec3(-g.x,1.0,-g.y));
+}
+oP(c,p.xz,fp);
+}
+float obb(vec3 p,vec3 n,vec4 a,vec4 b,out float drip)
+{
+drip=0.0;
+float L=length(b.xyz);
+if(L<0.05)return 0.0;
+if(b.w<0.0&&n.y>=0.7&&p.y<=0.035)return 0.0;
+vec3 D=b.xyz/L;
+vec3 r=p-a.xyz;
+if(dot(r,D)<-0.05)return 0.0;
+float dn=dot(n,D);
+if(dn>-0.15)return 0.0;
+float t=dot(r,n)/dn;
+if(t<0.1||t>L+0.12)return 0.0;
+vec4 obc=oz(0,vec4(0.32,0.55,1.0,1.0));
+float R=0.10+obc.x*t;
+vec3 Q=a.xyz+D*t;
+if(dot(p-Q,p-Q)>R*R*12.0)return 0.0;
+vec3 h=cross(vec3(0.0,1.0,0.0),n);
+if(dot(h,h)<0.04)h=D-n*dn;
+h=normalize(h);
+vec3 v=cross(n,h);
+vec2 q=vec2(dot(p-Q,h),dot(p-Q,v));
+vec2 sd=vec2(dot(D,h),dot(D,v));
+float sl=length(sd);
+sd=sl>1e-3?sd/sl:vec2(1.0,0.0);
+vec2 sp=vec2(-sd.y,sd.x);
+float stretch=clamp(1.0/max(-dn,0.15),1.0,6.0);
+float seed=abs(b.w);
+float W=mix(1.0,obc.y,smoothstep(1.3,3.5,stretch));
+vec4 s=oa9(vec2(dot(q,sd),dot(q,sp)/W)/R,stretch,seed,ol/R,obc.z);
+vec2 g=s.z*sd+s.w*sp;
+float th=s.y;
+if(abs(n.y)<0.35)
+{
+vec2 dg;
+drip=obj(q,R,seed,max(opfxSplatTime-a.w,0.0),obc.w,stretch,sd,sp,W,dg);
+if(drip>s.x){g=dg;th=max(th,0.6*drip);}
+}
+float k=max(s.x,drip);
+if(k>0.0)
+{
+op=max(op,th);
+if(k>=oZ){oZ=k;oS=(g.x*h+g.y*v)*((1.5*(1.0-th)*(1.0-th)+0.05)*k);}
+}
+return s.x;
+}
+void oaO(inout vec4 c,vec3 p,vec3 n)
+{
+if(opfxSplatN<0.5)return;
+float cover=0.0,age=1e4;
+op=0.0;oZ=0.0;oS=vec3(0.0);
+ox(p.xz);
+uvec2 ms=ou?oah.xy:oaD(opfxSplatN);
+for(int k=0;k<2;k++)
+for(uint m=k==0?ms.x:ms.y;m!=0u;)
+{
+int i=oL(m)+32*k;
+float dr;
+float s=obb(p,n,opfxSplat[2*i],opfxSplat[2*i+1],dr);
+float k=max(s,dr);
+if(k>0.0){cover=max(cover,k);age=min(age,max(opfxSplatTime-opfxSplat[2*i].w,0.0));}
+}
+if(cover<=0.0)return;
+float dry=clamp(age/120.0,0.0,1.0);
+vec3 col=mix(vec3(0.30,0.012,0.008),vec3(0.17,0.045,0.03),dry)*(1.0-0.45*op);
+col*=1.0-0.35*dry*(1.0-smoothstep(0.0,0.45,op));
+vec4 oJ=oz(1,vec4(0.95,0.97,1.0,1.0));
+c.rgb=mix(c.rgb,col*oJ.z,cover*oJ.x);
+if(dry<0.98)
+{
+oc=1.0-dry;oq=normalize(n+oS);
+oe=max(oe,cover*(1.0-dry));
+oh=OPFX_WET_FILM;
+}
+}
+uniform vec4 opfxGore[128];
+uniform float opfxGoreN;
+float obh(vec3 p,vec3 n,vec4 A,vec4 B,out float matter)
+{
+matter=0.0;
+vec3 N=B.xyz;
+if(dot(n,N)<0.6)return 0.0;
+if(B.w<0.0&&N.y>0.7&&p.y<=0.035)return 0.0;
+float w=abs(B.w),s=floor(w)*0.001,seed=fract(w);
+if(s<=0.0||dot(N,N)<0.25)return 0.0;
+vec3 d=p-A.xyz;
+float h=dot(d,N);
+if(abs(h)>0.03+s)return 0.0;
+d-=N*h;
+vec3 u=abs(N.y)>0.7?vec3(1.0,0.0,0.0):normalize(cross(vec3(0.0,1.0,0.0),N));
+vec3 v=cross(N,u);
+vec2 q=vec2(dot(d,u),dot(d,v));
+if(dot(q,q)>s*s*16.0+(abs(N.y)<0.35?0.016:0.0)*step(q.y,0.0))return 0.0;
+float px=max(ol,1e-4),age=max(opfxSplatTime-A.w,0.0);
+float a=atan(q.y,q.x);
+float r=s*(0.7+0.4*oa(vec2(a*1.6+seed*40.0,seed*7.0))+0.2*oa(vec2(a*4.0+seed*9.0,seed*13.0)));
+float k=smoothstep(r+px*0.7,r-px*0.7,length(q));
+float rim=smoothstep(r*0.6,r,length(q));
+for(int i=0;i<3;i++)
+{
+float hh=ob(vec2(seed*91.0+float(i)*3.7,1.3));
+vec2 o=vec2(cos(hh*6.2832),sin(hh*6.2832))*s*(1.4+1.2*ob(vec2(hh,7.0)));
+float rr=s*(0.16+0.2*ob(vec2(hh,11.0)));
+k=max(k,smoothstep(rr+px*0.7,rr-px*0.7,length(q-o)));
+}
+if(abs(N.y)<0.35&&fract(seed*3.3)>0.45)
+{
+float L=(0.02+0.06*fract(seed*7.7))*smoothstep(0.0,10.0,age),y=-q.y;
+if(y>0.0&&y<L+s)
+{
+float wd=s*0.45*(1.0-0.6*y/max(L+s,1e-3))*(0.8+0.4*oa(vec2(y*60.0,seed*5.0)));
+k=max(k,smoothstep(wd+px*0.5,wd-px*0.5,abs(q.x))*(1.0-smoothstep(L,L+s*0.6,y)));
+}
+}
+if(fract(seed*5.31)<0.4)matter=smoothstep(0.66,0.6,length(q-vec2(0.2,-0.1)*s)/max(r,1e-4)+0.3*(oa(q/max(s,1e-4)*3.0+seed*21.0)-0.5));
+matter*=1.0-0.3*rim;
+return k*min(1.0,max(2.0*s/px,0.4));
+}
+void oaP(inout vec4 c,vec3 p,vec3 n)
+{
+if(opfxGoreN<0.5)return;
+ox(p.xz);
+uvec2 ms=ou?oT.zw:oaD(opfxGoreN);
+float cover=0.0,mat=0.0,age=1e4;
+for(int kk=0;kk<2;kk++)
+for(uint m=kk==0?ms.x:ms.y;m!=0u;)
+{
+int i=oL(m)+32*kk;
+float mt,k=obh(p,n,opfxGore[2*i],opfxGore[2*i+1],mt);
+if(k>cover){cover=k;mat=mt;age=max(opfxSplatTime-opfxGore[2*i].w,0.0);}
+}
+if(cover<=0.0)return;
+float dry=clamp(age/120.0,0.0,1.0);
+vec3 col=mix(vec3(0.20,0.010,0.008),vec3(0.11,0.028,0.02),dry);
+col=mix(col,mix(vec3(0.44,0.32,0.30),vec3(0.30,0.23,0.20),dry),mat);
+c.rgb=mix(c.rgb,col,cover);
+if(dry<0.98){oc=max(oc,1.0-dry);oe=max(oe,cover*(1.0-dry));oq=n;oh=OPFX_WET_FILM;}
+}
+layout(std430)buffer OpfxHoles{vec4 opfxHoleData[];};
+layout(std430)buffer OpfxDoorHoles{vec4 opfxDoorData[];};
+uniform vec4 opfxHoleBox;
+uniform vec4 opfxHoleDim;
+layout(std430)buffer OpfxHoleTiles{vec4 opfxHoleTile[];};
+uniform sampler2D opfxHoleBake;
+uniform vec4 opfxHoleBakeOn;
+uniform sampler2D opfxDoorBreach;
+float oB(float hx,float cut,float seed)
+{
+return cut+0.18*(oa(vec2(hx*2.7,seed))-0.5)+0.08*(oa(vec2(hx*16.0,seed+3.1))-0.5);
+}
+bool oab(vec3 p)
+{
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxDoorData[560+i*4];
+if(A.w==0.0)continue;
+vec4 H=opfxDoorData[563+i*4];
+if(!(H.w>H.z))continue;
+vec4 B=opfxDoorData[561+i*4],U=opfxDoorData[562+i*4];
+vec3 d=p-A.xyz;
+float hx=dot(d,cross(U.xyz,B.xyz)),hy=dot(d,U.xyz);
+if(abs(dot(d,B.xyz))<0.12&&hx>H.x&&hx<H.y&&hy<H.w&&hy>oB(hx,H.z,B.w))return true;
+}
+return false;
+}
+vec4 oE(vec2 x)
+{
+vec2 i=floor(x),f=fract(x),o=vec2(0.0);
+float d1=9.0,d2=9.0,h=0.0;
+for(int k=0;k<9;k++)
+{
+vec2 g=vec2(float(k%3-1),float(k/3-1)),c=i+g;
+vec2 r=g+vec2(ob(c),ob(c+17.3))-f;
+float d=dot(r,r);
+if(d<d1){d2=d1;d1=d;o=r;h=ob(c+5.1);}else d2=min(d2,d);
+}
+return vec4(o,sqrt(d2)-sqrt(d1),h);
+}
+float oA(vec3 p){float h=ob(floor(p.xz/8.0+0.31)+0.37);return h<0.5?0.0:h<0.78?1.0:2.0;}
+vec4 oQ(vec2 fc,float kind)
+{
+if(oa(fc*15.0+kind*3.1)>0.8)return vec4(0.0,0.0,0.0,1.0);
+float g=oa(fc*90.0),v,h,core=0.0;
+vec3 face;
+if(kind>1.5)
+{
+vec4 st=oE(fc*7.0+oa(fc*11.0)*0.6);
+v=st.w;h=smoothstep(0.04,0.2,st.z)*(0.8+0.2*(1.0-dot(st.xy,st.xy)));
+face=mix(vec3(0.44,0.41,0.37),vec3(0.68,0.64,0.57),v)*(0.85+0.3*fract(v*7.3))*(0.86+0.28*g);
+}
+else
+{
+vec2 sz=kind<0.5?vec2(0.225,0.075):vec2(0.4,0.2);
+vec2 q=fc/sz;
+q.x+=0.5*mod(floor(q.y),2.0);
+vec2 id=floor(q),f=fract(q),e=min(f,1.0-f)*sz;
+v=ob(id+kind*7.0);
+h=smoothstep(0.003,0.011,min(e.x,e.y)+0.004*(g-0.5));
+core=kind>0.5&&v>0.92&&abs(fract(f.x*2.0)-0.5)<0.27&&abs(f.y-0.5)<0.3?1.0:0.0;
+face=kind<0.5?vec3(0.52,0.25,0.16)*(0.7+0.5*v):vec3(0.57,0.57,0.55)*(0.85+0.25*v);
+face=mix(face*(0.86+(0.32-0.16*kind)*g),vec3(0.22,0.21,0.2),core);
+}
+return vec4(mix(vec3(0.61,0.59,0.55)*(0.88+0.24*g),face,h),min(h*(0.95-0.8*core)+0.03*g,0.98));
+}
+float oV,oaI,oat,oaJ;vec3 oai,oaj;
+void oa6(vec3 col,inout vec3 dn,vec2 u,vec2 vt,vec2 lt,vec3 t,vec3 b,int mat,float kf,float seed,float R,float grow,vec4 fm)
+{
+bool ex=kf>0.4,gouge=kf>0.15&&kf<0.35,wd=mat==1,mt=mat==2,hard=mat==0||mat==6;
+float ra=seed*6.2831853,cr=cos(ra),sn=sin(ra);
+mat2 toC=mat2(cr,-sn,sn,cr);
+float ef=smoothstep(1.0,0.8,length(u));
+vec2 u0=toC*u;
+u=u0;vt=toC*vt;lt=toC*lt;vt*=min(1.0,3.0/max(length(vt),1e-3));
+vec2 s=wd?vec2(0.55,1.8):vec2(1.0);
+vec2 dir=normalize(u*s+1e-5);
+float nz=oa(dir*2.3+seed*31.0)*0.55+oa(dir*6.0+seed*17.0)*0.35+oa(dir*11.0+seed*5.0)*0.1;
+float hs=fract(seed*5.37);
+float poly=1.0;
+if(hard)
+{
+float K=6.0+floor(hs*4.0),th=(atan(dir.y,dir.x)/6.2831853+0.5)*K,ci=floor(th),D=6.2831853/K,a=(th-ci)*D;
+float r0=0.62+0.6*ob(vec2(mod(ci,K),seed*7.1)),r1=0.62+0.6*ob(vec2(mod(ci+1.0,K),seed*7.1));
+poly=r0*r1*sin(D)/(r0*sin(a)+r1*sin(D-a))*(0.95+0.09*oa(dir*13.0+seed*3.0));
+}
+float rc=min((gouge?0.62:ex?0.5:hard?0.2+0.42*hs*hs:0.4)*(1.0+0.3*grow)*(hard?(0.88+0.24*nz)*poly:0.72+0.56*nz),0.7);
+float DS=gouge?0.4:ex?0.45:mt?0.15:wd?0.3:hard?0.25+0.35*rc:0.2,kq=DS/(rc*rc);
+vec2 us=u*s,vs=vt*s;
+float C=kq*dot(us,us)-DS;
+if(C<0.0)
+{
+float A=kq*dot(vs,vs),B=1.0-2.0*kq*dot(us,vs);
+u-=vt*(A<1e-5?-C/B:(-B+sqrt(max(B*B-4.0*A*C,0.0)))/(2.0*A));
+}
+float r=length(u*s),x=r/rc,px=ol/R;
+float bowl=1.0-smoothstep(rc-px,rc+px,r),D=bowl*(1.0-x*x);
+float rb=gouge?0.0:(ex?0.09:0.08+0.05*hs)*(mt?1.4:1.0)*(0.55+0.9*oa(dir*4.0+seed*23.0));
+float bore=1.0-smoothstep(rb*0.6-px,rb*1.45+px,r);
+float gr=oa(u*24.0+seed*9.0),str=oa(vec2(u.x*2.0,u.y*18.0)+seed*5.0);
+vec4 vv=oE(u*6.0+seed*13.0);
+vec2 ls=lt*s;
+float sh=bowl*smoothstep(-0.1,0.7,kq*dot(ls,ls)*DS*D-1.0+2.0*kq*dot(u*s,ls));
+float lw=dot(col,vec3(0.3,0.59,0.11));
+vec3 ic=hard?mix(col,vec3(lw),0.25)*vec3(1.0,0.97,0.92)*(0.72+0.32*gr*(0.5+vv.w))*(0.8+0.2*smoothstep(0.0,0.1,vv.z))*mix(0.32,0.88,smoothstep(0.22,0.5,rc))
+:wd?vec3(0.68,0.52,0.33)*(0.7+0.45*str)
+:mt?vec3(0.66,0.66,0.68)*(0.75+0.35*gr):col*0.4;
+if(hard&&fm.z>=0.0&&rc>0.4)
+{
+vec2 du=transpose(toC)*(u-u0)*R;
+vec4 ms=oQ(fm.xy+vec2(du.x*fm.w,du.y),fm.z);
+ic=mix(ic,ms.a>0.985?ic:ms.rgb*(0.7+0.3*ms.a)*(0.2+0.8*lw/0.62),smoothstep(0.45,0.7,D)*smoothstep(0.4,0.55,rc));
+}
+float sl=min(2.0*DS*x/rc,1.6)*bowl,bk=clamp(1.0+0.75*sl*dot(-dir,normalize(ls+1e-5))+0.25*(vv.y-0.5)*bowl,0.3,1.35);
+ic*=1.0-0.3*smoothstep(rc-0.07-px,rc-px,r)*bowl;
+ic=mix(ic*bk*(1.0-0.65*D)*(1.0-0.6*sh)*(gouge?0.75+0.45*vv.w:1.0),vec3(0.03,0.025,0.02),bore);
+float rr=hard?rc*(1.06+(0.15+0.35*grow)*vv.w):wd?rc*(1.2+1.3*str):rc*(mt?1.15:1.1+0.5*oa(dir*14.0+seed));
+float ring=(1.0-smoothstep(rr-px,rr+px,r))*ef*(hard?step(0.3,vv.w):1.0)*(gouge?0.5:0.9);
+vec3 rcol=hard?mix(col,vec3(lw),0.2)*1.14:wd?ic*1.05:mt?vec3(0.6,0.6,0.62):col*0.55;
+if(hard&&!gouge&&rc>0.3)
+{
+float an=atan(u.y,u.x)*2.5+nz*4.0+oa(u*3.0+seed)*1.5;
+float id=mod(floor(an/3.14159265+0.5),5.0),L=rc*(1.3+1.4*ob(vec2(id,seed*7.0)));
+float ck=(1.0-smoothstep(px*0.4,px*1.4,abs(sin(an))*r*0.4))*smoothstep(L,L*0.6,r)*step(rc,r);
+oaJ*=1.0-0.55*ck*ef*step(0.5,ob(vec2(id+3.0,seed)));
+}
+oai=mix(oai,ic,bowl*(D+0.001>=oaI?1.0:1.0-oV));
+oV=max(oV,bowl);oaI=max(oaI,D+0.001*bowl);
+oaj=mix(oaj,rcol,ring);oat=max(oat,ring);
+vec2 g=-dir*min(0.7*DS*x/rc,0.8)*bowl+vv.xy*(ring*(hard?0.3:0.2)+(gouge?bowl*0.8:0.0));
+g=transpose(toC)*g;
+dn+=t*g.x+b*g.y;
+}
+void oaw(vec3 col,inout vec3 dn,vec3 q,vec3 N,float R,float kind,vec3 P,vec3 V,float grow)
+{
+vec3 t=normalize(abs(N.y)<0.9?cross(vec3(0.0,1.0,0.0),N):cross(vec3(1.0,0.0,0.0),N)),b=cross(N,t);
+vec2 u=vec2(dot(q,t),dot(q,b))/R;
+if(dot(u,u)>=1.0)return;
+int mat=int(kind)&7;
+vec3 L=normalize(vec3(0.0,1.0,0.0)+N),w=P+q,tw=vec3(-N.z,0.0,N.x);
+oa6(col,dn,u,vec2(dot(V,t),dot(V,b))/max(dot(V,N),0.25),vec2(dot(L,t),dot(L,b))/max(dot(L,N),0.3),t,b,mat==4||mat==5?3:mat,fract(kind),
+ob(P.xz*37.1+vec2(P.y*11.3,P.y*5.7)),R,grow,abs(N.y)<0.5?vec4(dot(w,tw),w.y,oA(w),dot(t,tw)):vec4(-1.0));
+}
+float oaZ;vec2 obg;
+vec4 obl(vec2 q,float N,float seed)
+{
+vec2 i=floor(q),f=fract(q),o1=vec2(0.0),o2=vec2(1.0);
+float d1=9.0,d2=9.0,h1=0.0,h2=0.0;
+for(int k=0;k<9;k++)
+{
+vec2 g=vec2(float(k%3-1),float(k/3-1)),c=vec2(mod(i.x+g.x,N),i.y+g.y)+seed;
+vec2 r=g+0.15+0.7*vec2(ob(c),ob(c+17.3))-f;
+float d=dot(r,r),h=ob(c+5.1);
+if(d<d1){d2=d1;o2=o1;h2=h1;d1=d;o1=r;h1=h;}else if(d<d2){d2=d;o2=r;h2=h;}
+}
+vec2 nm=normalize(o2-o1+1e-6);
+oaZ=h2;obg=q.y+vec2(o1.y,o2.y);
+return vec4(dot(0.5*(o1+o2),nm),nm,h1);
+}
+vec4 obf(vec2 cu,float seed,float k,float pw,vec2 up)
+{
+vec2 w=cu+(vec2(oa(cu*21.0+seed),oa(cu*21.0+seed+9.1))-0.5)*0.03
++(vec2(oa(cu*57.0+seed),oa(cu*57.0+seed+4.3))-0.5)*0.012;
+float r=max(length(w),1e-3),rk=r/k,N=7.0+floor(fract(seed*3.7)*4.0),M=1.15;
+float tu=atan(w.y,w.x)/6.2831853+0.5;
+vec4 v=obl(vec2(tu*N+fract(seed)*N,log(r)*M),N,floor(seed*13.0));
+float h2=oaZ,pr=fract((v.w+h2)*31.7);
+vec2 J=vec2(N/(6.2831853*r),M/r);
+vec2 rad=w/r,nc=normalize((v.y*J.x)*vec2(-rad.y,rad.x)+(v.z*J.y)*rad);
+float d=v.x/length(J*v.yz);
+bool radial=abs(v.y*J.x)>abs(v.z*J.y);
+float keep=radial?step(0.18,pr)*(1.0-smoothstep(0.7,1.0,rk+0.35*pr))
+:step(0.3,pr)*(1.0-smoothstep(0.45,0.8,rk+0.25*pr));
+float wd=pw*(0.5+(radial?2.2:1.2)*(1.0-min(rk,1.0)))*(0.45+1.1*oa(cu*9.0+seed));
+float c=(1.0-smoothstep(wd*0.5,wd*0.5+pw,d))*keep;
+float win=smoothstep(0.1,0.16,rk)*(1.0-smoothstep(0.55,0.75,rk));
+vec2 pk=exp(obg/M)/k;
+float gone=step(0.72,v.w)*step(0.16,pk.x)*step(pk.x,0.6),nbGone=step(0.72,h2)*step(0.16,pk.y)*step(pk.y,0.6);
+float sw=max(pw*1.5,0.004),edge=1.0-smoothstep(0.0,sw,d),lt=max(dot(nc,up),0.0);
+float shade=gone*edge*lt,lip=(1.0-gone)*nbGone*edge*lt;
+float crush=1.0-smoothstep(0.07,0.11,rk+0.04*(oa(cu*30.0+seed)-0.5));
+gone=max(gone,crush);
+float dk=(1.0-0.88*c)*(1.0-0.6*shade)*(1.0+0.3*lip)*(1.0-0.3*crush)
+*(gone>0.0?0.9+0.2*oa(cu*25.0+seed):1.0);
+return vec4(dk,gone,nc*(c*0.7+edge*(gone+nbGone)*0.3)+(vec2(v.w,fract(v.w*7.1))-0.5)*0.12*win);
+}
+vec2 oa8(vec2 dv,float sr,float seed)
+{
+float dh=length(dv),u=dh/sr;
+vec2 dir=dv/max(dh,0.001);
+float st=oa(dir*5.0+seed+u*0.7)*0.65+oa(dir*14.0+seed*2.0)*0.35;
+float bl=oa(dv*3.0+seed)*0.6+oa(dv*17.0+seed)*0.4;
+float s=(1.0-smoothstep(0.15,1.0,u+0.5*(st-0.5)))*(0.55+0.45*bl);
+return vec2(s,smoothstep(0.45,0.9,s*(1.2-u)));
+}
+vec4 oa7(vec2 xz,out vec2 tilt)
+{
+vec4 v=oE(xz*22.0);
+float h=(1.0-1.6*dot(v.xy,v.xy))*(0.6+0.4*v.w);
+tilt=-v.xy*0.8;
+return vec4(mix(vec3(0.30,0.29,0.27),vec3(0.64,0.60,0.54),v.w)*(0.75+0.5*h)*(0.55+0.45*smoothstep(0.0,0.12,v.z))
+*(0.85+0.3*oa(xz*140.0)),h);
+}
+float oo(vec2 f,float acc,float ch){return acc+(oa(f*6.0)*0.6+oa(f*21.0)*0.4-0.5)*1.4+(ch-0.5)*0.9+(oa(f*60.0)-0.5)*0.25*min(acc,3.0);}
+void oaS(inout vec3 col,vec2 fc,vec2 vt,float acc,float kind)
+{
+float ch=oE(fc*16.0).w;
+float k=oo(fc,acc,ch);
+float patchv=smoothstep(2.55,2.65,k),lip=smoothstep(2.0,2.55,k)*(1.0-patchv);
+if(patchv>0.0)
+{
+vt*=min(1.0,3.0/max(length(vt),1e-3));
+vec2 f1=fc-vt*0.018;
+float edge=1.0-smoothstep(2.55,2.65,oo(f1,acc,ch));
+vec4 ms=oQ(f1,kind);
+float sh=(1.0-0.5*(1.0-smoothstep(2.55,2.65,oo(f1+vec2(0.0,0.035),acc,ch))))*(ms.a>0.985?1.0:0.7+0.3*ms.a);
+vec3 mc=(ms.a>0.985?col*0.95:ms.rgb*(0.2+0.8*dot(col,vec3(0.3,0.59,0.11))/0.62))*sh;
+col=mix(col,mix(mc,col*0.8,edge),patchv);
+col*=1.0-0.4*patchv*(1.0-smoothstep(2.65,2.85,k));
+}
+col=mix(col,col*1.13,lip*0.6);
+}
+#define OPFX_HMAX 8
+vec4 oaM[OPFX_HMAX];vec4 oaK[OPFX_HMAX];vec3 obm[OPFX_HMAX];int oj=0;
+void oW(vec3 q,vec3 N,float R,float kind,vec3 P)
+{
+if(oj>=OPFX_HMAX)return;
+oaM[oj]=vec4(q,R);oaK[oj]=vec4(N,kind);obm[oj]=P;oj++;
+}
+float oU=0.0;
+vec3 oG(vec3 n){vec3 t=normalize(vec3(-n.z,0.0,n.x));return t.x<-1e-3||(abs(t.x)<=1e-3&&t.z<0.0)?-t:t;}
+float oa5(vec3 p,vec3 n,inout vec3 col,bool dbg)
+{
+oU=0.0;
+vec2 g=(p.xz-opfxHoleBox.xy)/opfxHoleBox.z;
+ivec2 c0=ivec2(floor(g));vec2 f=g-vec2(c0);
+float m=0.30/opfxHoleBox.z;
+ivec2 lo=ivec2(f.x<m?-1:0,f.y<m?-1:0),hi=ivec2(f.x>1.0-m?1:0,f.y>1.0-m?1:0);
+int K=int(opfxHoleDim.z);ivec2 dim=ivec2(opfxHoleDim.xy);
+float acc=0.0;
+for(int dz=lo.y;dz<=hi.y;dz++)
+for(int dx=lo.x;dx<=hi.x;dx++)
+{
+ivec2 cc=c0+ivec2(dx,dz);
+if(cc.x<0||cc.y<0||cc.x>=dim.x||cc.y>=dim.y)continue;
+for(int k=0;k<K;k++)
+{
+int hx=(cc.y*dim.x*K+cc.x*K+k)*2;
+vec4 A=opfxHoleData[hx];
+if(A.w<=0.0)break;
+if(dbg&&dx==0&&dz==0)col=mix(col,vec3(1.0,0.0,1.0),0.3);
+vec3 d=p-A.xyz;
+float d2=dot(d,d);
+bool nearHole=d2<=A.w*A.w*3.0;
+if(!nearHole&&d2>0.09){if(dbg&&dot(d.xz,d.xz)<A.w*A.w*3.0)col=vec3(1.0,0.5,0.0);continue;}
+if(dbg&&nearHole)col=vec3(1.0,1.0,0.0);
+vec4 B=opfxHoleData[hx+1];
+if(dot(n,B.xyz)<0.6)continue;
+if(dbg&&nearHole)col=vec3(0.0,1.0,1.0);
+float pl=dot(d,B.xyz);
+if(abs(pl)>0.06)continue;
+int kb=int(B.w);
+if((kb&7)==0)
+{
+float w=1.0-sqrt(d2)/0.3,fr=fract(B.w),a=w*w*clamp(A.w/0.07,0.6,2.0)*(fr>0.4?1.5:fr>0.15?2.0:1.0);
+if((kb&256)!=0){oU+=a;continue;}
+acc+=a;
+}
+if((kb&256)!=0)continue;
+if(!nearHole)continue;
+if(dbg)col=vec3(0.0,1.0,0.0);
+oW(d-B.xyz*pl,B.xyz,A.w,B.w,A.xyz);
+}
+}
+return acc;
+}
+void oa4(inout vec3 col,inout vec3 dn,vec3 p,vec3 n,vec3 V,float acc)
+{
+if(acc+oU>1.2&&abs(n.y)<0.5&&opfxHoleDim.w<0.5)
+{
+vec3 t=oG(n);
+oaS(col,vec2(dot(p,t),p.y),vec2(dot(V,t),V.y)/max(dot(V,n),0.25),acc+oU,oA(p));
+}
+oV=0.0;oaI=0.0;oat=0.0;oaJ=1.0;oai=col;oaj=col;
+float grow=clamp((acc-0.8)/2.5,0.0,1.0);
+for(int h=0;h<oj;h++)
+oaw(col,dn,oaM[h].xyz,oaK[h].xyz,oaM[h].w,oaK[h].w,obm[h],V,grow);
+col=mix(mix(col*oaJ,oaj,oat*(1.0-oV)),oai,oV);
+}
+#define OPFX_HB_SLOT 64.0
+#define OPFX_HB_SPAN 0.46
+#define OPFX_HB_BAND 0.36
+#define OPFX_HB_ROW 32.0
+vec3 oa0=vec3(0.0);
+float oaL(vec3 p,vec3 n,out vec3 tc)
+{
+tc=vec3(0.0);
+if(opfxHoleBakeOn.x<0.5||abs(n.y)>0.5)return 0.0;
+ivec2 c=ivec2(floor((p.xz-opfxHoleBox.xy)/opfxHoleBox.z));
+if(c.x<0||c.y<0||c.x>=int(opfxHoleDim.x)||c.y>=int(opfxHoleDim.y))return 0.0;
+int band=int(floor(p.y/OPFX_HB_BAND));
+if(band<0||band>15)return 0.0;
+int ci=c.y*1024+c.x,db=(int(floor(atan(n.z,n.x)/0.7853982+0.5))&7)*16+band;
+uint h=(uint(ci)*2654435761u+uint(db)*40503u)>>20;
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxHoleTile[int(h)*2];
+if(A.x<0.0)return 0.0;
+if(int(A.x)==ci&&int(A.y)==db)
+{
+vec4 B=opfxHoleTile[int(h)*2+1];
+if(abs(dot(p.xz,B.xy)-B.z)>0.04)return 0.0;
+int st=int(A.z)/4096;float slot=A.z-float(st*4096),dl=OPFX_HB_SPAN/(OPFX_HB_SLOT-1.0);
+float w=st==3?1.0:st==1?clamp(opfxHoleBakeOn.y-A.w,0.0,1.0):st==2?1.0-clamp((opfxHoleBakeOn.y-A.w)*4.0,0.0,1.0):0.0;
+w*=smoothstep(0.5,0.8,ol/dl);
+vec2 s=vec2((dot(p.xz,vec2(-B.y,B.x))-B.w)/dl,(p.y-float(band)*OPFX_HB_BAND+(OPFX_HB_SPAN-OPFX_HB_BAND)*0.5)/dl)+0.5;
+s=clamp(s,6.0,OPFX_HB_SLOT-6.0);
+tc=vec3((vec2(mod(slot,OPFX_HB_ROW),floor(slot/OPFX_HB_ROW))*OPFX_HB_SLOT+s)/vec2(OPFX_HB_ROW*OPFX_HB_SLOT*3.0,OPFX_HB_ROW*OPFX_HB_SLOT),clamp(log2(ol/dl),0.0,2.0));
+oa0=vec3(-B.y,0.0,B.x);
+return w;
+}
+h=(h+1u)&4095u;
+}
+return 0.0;
+}
+vec3 oaR(vec3 col,vec3 tc,inout vec3 dn,out float acc)
+{
+vec4 a=textureLod(opfxHoleBake,tc.xy,tc.z)*255.0,b=textureLod(opfxHoleBake,tc.xy+vec2(1.0/3.0,0.0),tc.z)*255.0,e=textureLod(opfxHoleBake,tc.xy+vec2(2.0/3.0,0.0),tc.z)*255.0;
+acc=e.a/32.0;
+dn+=oa0*((a.a-128.0)/48.0)+vec3(0.0,(b.a-128.0)/48.0,0.0);
+return a.rgb/102.0*col+(b.rgb-64.0)/96.0*dot(col,vec3(0.3,0.59,0.11))+(e.rgb-32.0)/160.0;
+}
+#define OPFX_OPEN_T 4.3
+float oau(vec3 x,vec3 N,inout float wt)
+{
+vec2 g=(x.xz-opfxHoleBox.xy)/opfxHoleBox.z;
+ivec2 c0=ivec2(floor(g));vec2 f=g-vec2(c0);
+float m=0.30/opfxHoleBox.z;
+ivec2 lo=ivec2(f.x<m?-1:0,f.y<m?-1:0),hi=ivec2(f.x>1.0-m?1:0,f.y>1.0-m?1:0);
+int K=int(opfxHoleDim.z);ivec2 dim=ivec2(opfxHoleDim.xy);
+float s=0.0,best=0.0;
+for(int dz=lo.y;dz<=hi.y;dz++)
+for(int dx=lo.x;dx<=hi.x;dx++)
+{
+ivec2 cc=c0+ivec2(dx,dz);
+if(cc.x<0||cc.y<0||cc.x>=dim.x||cc.y>=dim.y)continue;
+for(int k=0;k<K;k++)
+{
+int hx=(cc.y*dim.x*K+cc.x*K+k)*2;
+vec4 A=opfxHoleData[hx];
+if(A.w<=0.0)break;
+vec4 B=opfxHoleData[hx+1];
+int kb=int(B.w),tq=(kb>>3)&31;
+if((kb&7)!=0||tq==0||dot(N,B.xyz)<0.6)continue;
+vec3 d=x-A.xyz;float pl=dot(d,B.xyz);
+if(abs(pl)>0.06)continue;
+float r=length(d-B.xyz*pl);if(r>0.3)continue;
+float w=1.0-r/0.3,fr=fract(B.w),a=w*w*clamp(A.w/0.07,0.6,2.0)*(fr>0.4?1.5:fr>0.15?2.0:1.0);
+s+=a;if(a>best){best=a;wt=float(tq)/32.0;}
+}
+}
+return s;
+}
+bool oak=false;
+float ow(vec3 x,vec3 N,inout float wt)
+{
+vec3 t=oG(N);vec2 fc=vec2(dot(x,t),x.y);
+float band=3.0*(1.0-smoothstep(0.30,0.55,x.y))+3.0*smoothstep(1.70,1.95,x.y);
+return oo(fc,oau(x,N,wt),oE(fc*16.0).w)-band;
+}
+float oX(vec3 p,vec3 n,vec3 V)
+{
+float wt=0.0,k0=ow(p,n,wt);
+if(k0<OPFX_OPEN_T||wt<=0.0)return-1.0;
+float cv=dot(V,n);if(cv<0.02)return 0.0;
+vec3 st=-V/cv*wt,lat=st-n*dot(st,n);
+if(length(lat.xz)>0.5)return 0.25;
+float prev=k0;
+for(int i=1;i<=4;i++)
+{
+float f=float(i)*0.25,w2=wt;
+float k=f<0.5?ow(p+lat*f,n,w2):ow(p-n*wt+lat*f,-n,w2);
+if(k<OPFX_OPEN_T)return clamp(f-0.25+0.25*(prev-OPFX_OPEN_T)/max(prev-k,1e-3),0.0,1.0);
+prev=k;
+}
+return 2.0;
+}
+bool oar(vec3 p,vec3 n)
+{
+if(opfxHoleDim.x<1.0)return false;
+float l=length(n);if(l<1e-12)return false;n/=l;
+vec3 V=normalize(inEyePos-p);if(dot(n,V)<0.0)n=-n;
+if(abs(n.y)>0.5)return false;
+vec2 g=(p.xz-opfxHoleBox.xy)/opfxHoleBox.z;ivec2 c0=ivec2(floor(g)),dim=ivec2(opfxHoleDim.xy);int K=int(opfxHoleDim.z);
+bool any=false,cut=false;float acc=0.0;
+for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++)
+{
+ivec2 cc=c0+ivec2(dx,dz);
+if(cc.x<0||cc.y<0||cc.x>=dim.x||cc.y>=dim.y)continue;
+for(int k=0;k<K;k++)
+{
+int hx=(cc.y*dim.x*K+cc.x*K+k)*2;
+vec4 A=opfxHoleData[hx];
+if(A.w<=0.0)break;
+any=true;
+vec4 B=opfxHoleData[hx+1];
+if(dot(n,B.xyz)<0.6)continue;
+vec3 d=p-A.xyz;float pl=dot(d,B.xyz);
+if(abs(pl)>0.06)continue;
+float r=length(d-B.xyz*pl);int kb=int(B.w);
+if((kb&256)==0&&r<A.w*0.9)cut=true;
+if((kb&7)==0&&r<0.3)
+{
+float w=1.0-r/0.3,fr=fract(B.w);
+acc+=w*w*clamp(A.w/0.07,0.6,2.0)*(fr>0.4?1.5:fr>0.15?2.0:1.0);
+}
+}
+}
+if(!any)return false;
+if(cut)return true;
+if(acc>1.2)
+{
+vec3 t=oG(n);vec2 fc=vec2(dot(p,t),p.y);
+if(oo(fc,acc,oE(fc*16.0).w)>2.55)return true;
+}
+return oX(p,n,V)>1.5;
+}
+void oaQ(inout vec4 c,vec3 p,inout vec3 n)
+{
+vec3 dn=vec3(0.0),V=normalize(inEyePos-p);
+bool dbg=opfxHoleDim.w>0.5;
+if(opfxHoleBox.w<0.5){if(dbg)c.rgb=mix(c.rgb,vec3(1.0,0.0,0.0),0.4);return;}
+vec2 g=(p.xz-opfxHoleBox.xy)/opfxHoleBox.z;
+if(dbg&&g.x>=0.0&&g.y>=0.0&&g.x<opfxHoleDim.x&&g.y<opfxHoleDim.y)c.rgb=mix(c.rgb,vec3(0.2,0.4,1.0),0.15);
+vec3 col=c.rgb,col0=col,tc;
+float bw=oaL(p,n,tc),acc=0.0;
+if(bw<1.0)
+{
+acc=oa5(p,n,col,dbg);
+oa4(col,dn,p,n,V,acc);
+}
+if(bw>0.0)
+{
+float ab;vec3 db=vec3(0.0),cb=oaR(col0,tc,db,ab);
+col=mix(col,cb,bw);dn=mix(dn,db,bw);acc=mix(acc,ab,bw);
+if(dbg)col=mix(col,vec3(0.55,0.2,1.0),0.3*bw);
+}
+if(abs(n.y)<0.5&&acc+(bw<1.0?oU:0.0)>1.6)
+{
+float od=oX(p,n,V);
+if(od>1.5)discard;
+if(od>=0.0)
+{
+float lw=dot(col0,vec3(0.3,0.59,0.11));
+col=vec3(0.86,0.78,0.68)*(0.35+0.65*lw/0.62)*(0.9-0.3*od)*(0.85+0.3*oa(p.xz*40.0+p.y*37.0));
+if(dbg)col=mix(col,vec3(1.0),0.5);
+vec3 sd=V-n*dot(V,n);
+if(dot(sd,sd)>1e-6)n=normalize(mix(n,normalize(sd),0.85));
+oak=true;
+c.rgb=col;return;
+}
+}
+oj=0;
+float doorThru=0.0;
+for(int i=0;i<8;i++)
+{
+vec4 S=opfxDoorData[i];
+if(S.w<=0.0)continue;
+vec3 ds=p-S.xyz;
+if(dot(ds,ds)>S.w*S.w)continue;
+for(int k=0;k<24;k++)
+{
+int hx=8+(i*24+k)*2;
+vec4 A=opfxDoorData[hx];
+if(A.w<=0.0)break;
+vec3 d=p-A.xyz;
+if(dot(d,d)>A.w*A.w*9.0)continue;
+vec4 B=opfxDoorData[hx+1];
+{
+float fb=abs(dot(n,B.xyz)),pb=dot(d,B.xyz);
+if(fb>0.6&&abs(pb)<0.1&&int(B.w)!=5&&abs(fract(B.w*2.0)-0.5)>0.2)
+{
+vec3 q=d-B.xyz*pb;float c=A.w*0.3;
+doorThru+=c*c/max(dot(q,q),1e-6);
+}
+}
+if(dot(d,d)>A.w*A.w*3.0)continue;
+if(dot(n,B.xyz)<0.6)continue;
+float pl=dot(d,B.xyz);
+if(abs(pl)>0.04)continue;
+oW(d-B.xyz*pl,B.xyz,A.w,B.w,vec3(float(i*24+k)*1.731,0.37,0.0));
+}
+}
+if(doorThru>1.0&&!dbg)discard;
+#ifndef TERRAIN
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxDoorData[560+i*4];
+if(A.w==0.0)continue;
+vec3 d=p-A.xyz;
+vec4 B=opfxDoorData[561+i*4],U=opfxDoorData[562+i*4],H=opfxDoorData[563+i*4];
+if(H.w>H.z)
+{
+float hx=dot(d,cross(U.xyz,B.xyz)),hy=dot(d,U.xyz);
+if(abs(dot(d,B.xyz))<0.12&&hx>H.x&&hx<H.y&&hy<H.w)
+{
+float edge=oB(hx,H.z,B.w);
+if(dbg)col=vec3(0.0,1.0,0.6);
+else if(hy>edge)discard;
+float tb=1.0-smoothstep(0.0,0.07,edge-hy);
+col=mix(col,vec3(0.62,0.50,0.34)*(0.55+0.45*oa(vec2(hx*40.0,hy*5.0))),tb*0.8);
+col*=1.0-0.5*tb*oa(vec2(hx*9.0,B.w+7.0));
+}
+}
+if(A.w<0.0)continue;
+if(dot(d,d)>A.w*A.w*2.0)continue;
+float fn=dot(n,B.xyz);
+if(abs(dot(d,B.xyz))>0.09||abs(fn)<0.5)continue;
+float back=fn<0.0?-1.0:1.0;
+vec3 Lx=cross(U.xyz,B.xyz);
+vec2 cu=vec2(dot(d,Lx)*back,dot(d,U.xyz))/A.w;
+if(max(abs(cu.x),abs(cu.y))>=0.99)continue;
+if(dbg){col=vec3(1.0,0.8,0.0);continue;}
+float ci=mod(floor(B.w*2.3),2.0),mi=mod(floor(B.w*5.7),2.0)>0.5?-1.0:1.0;
+vec2 uv=vec2((ci+clamp(cu.x*mi*0.5+0.5,0.002,0.998))*0.5,clamp(-cu.y*0.5+0.5,0.002,0.998));
+vec4 ck=textureLod(opfxDoorBreach,uv,clamp(log2(ol*1024.0/(2.0*A.w)),0.0,6.0));
+float soot=clamp((1.0-length(cu*vec2(1.3,0.9))/0.6)*U.w,0.0,0.85)*(0.55+0.45*oa(cu*14.0+B.w));
+float raw=clamp(ck.a/0.6,0.0,1.0),thru=smoothstep(0.8,0.95,ck.a);
+col*=1.0-0.75*soot;
+col=mix(col,vec3(0.62,0.50,0.34)*(1.0-0.7*soot),raw*(1.0-thru));
+col*=ck.r;
+if(thru>0.5&&!dbg)discard;
+col=mix(col,vec3(0.015,0.012,0.01),thru);
+vec2 nc=(ck.gb*2.0-1.0)*vec2(mi*back,1.0)*(1.0-thru);
+dn+=Lx*nc.x+U.xyz*nc.y;
+}
+#endif
+for(int i=0;i<12;i++)
+{
+int bx=392+i*14;
+vec4 A=opfxDoorData[bx];
+if(A.w<=0.0)break;
+vec2 dv=p.xz-A.xz;float dh=length(dv);
+if(dh>A.w)continue;
+vec4 B=opfxDoorData[bx+1];
+float fa=(atan(dv.y,dv.x)+3.14159265)/6.2831853*48.0;
+int i0=int(floor(fa))%48,i1=(i0+1)%48;
+float d0=opfxDoorData[bx+2+i0/4][i0%4],d1=opfxDoorData[bx+2+i1/4][i1%4];
+if(n.y>0.7&&p.y<0.1)
+{
+float sr=A.w*(A.y<0.6?0.45:0.3);
+if(dh<sr)
+{
+float lim=mix(d0,d1,fract(fa)),keep=(1.0-smoothstep(lim-0.3,lim,dh))*clamp(B.x,0.6,1.3);
+vec2 sc=oa8(dv,sr,B.y)*keep;
+col*=1.0-clamp(sc.x*0.8,0.0,0.8);
+col=mix(col,vec3(0.06,0.045,0.035),clamp(sc.y*0.6,0.0,0.6));
+}
+if(A.y<0.6&&dh<A.w*0.2)oW(vec3(dv.x,0.0,dv.y),vec3(0.0,1.0,0.0),A.w*0.2,0.25,A.xyz);
+continue;
+}
+bool cap=n.y>0.7;
+if(cap?p.y<0.3:(abs(n.y)>0.5||dot(n.xz,dv)>0.0))continue;
+float e=dh-(abs(d0-d1)>0.6?min(d0,d1):mix(d0,d1,fract(fa)));
+float tol=cap?0.4:0.12+0.2*dh;
+if(e>tol)continue;
+if(dbg){col=cap?vec3(1.0,0.4,0.0):vec3(1.0,0.0,0.6);continue;}
+float fall=1.0-dh/A.w;
+float hy=(p.y-max(A.y,0.6))/(A.w*0.8);
+float f3=clamp(fall*(1.0-hy*hy),0.0,1.0);
+vec2 fc=cap?p.xz:vec2(dot(p.xz,vec2(-n.z,n.x)),p.y);
+float nz=oa(fc*2.5+B.y)*0.6+oa(fc*9.0+B.y)*0.4;
+float soot=clamp(f3*f3*(0.35+0.9*nz)*B.x*1.2,0.0,0.7);
+if(!cap)soot*=1.0-smoothstep(tol*0.5,tol,e);
+if(cap)soot*=0.6-0.4*smoothstep(0.0,0.4,e);
+col*=1.0-soot;
+vec2 cu=(cap?dv:vec2(dot(p.xz-A.xz,vec2(-n.z,n.x)),p.y-max(A.y,0.6)))/(A.w*0.75);
+if(dot(cu,cu)<1.0)
+{
+vec4 ck=obf(cu,B.y,clamp(B.x,0.6,1.4),max(ol,0.002)/(A.w*0.75),cap?vec2(0.0):vec2(0.0,1.0));
+float kk=clamp(clamp(B.x,0.5,1.5)*(cap?0.85:1.0)*smoothstep(1.0,0.6,length(cu)/clamp(B.x,0.6,1.4)),0.0,1.0);
+col=mix(col,(col*0.78+vec3(0.09,0.085,0.08))*(1.0-0.4*soot),ck.y*kk);
+col*=mix(1.0,ck.x,kk);
+vec2 nc=ck.zw*kk;
+dn+=cap?vec3(nc.x,0.0,nc.y):vec3(-n.z,0.0,n.x)*nc.x+vec3(0.0,nc.y,0.0);
+}
+if(cap&&e>-0.03)
+{
+float ch=(0.04+0.12*oa(vec2(fa*1.3,B.y))+0.05*nz)*fall*B.x*2.4;
+vec2 tl;
+vec4 rb=oa7(p.xz,tl);
+float eR=e-(rb.a-0.5)*0.035;
+float bite=1.0-smoothstep(ch-0.012,ch,eR);
+dn+=vec3(tl.x,0.0,tl.y)*bite;
+vec3 broken=rb.rgb*(1.0-0.5*soot);
+if(bite>0.0)
+{
+float x=clamp(eR/max(ch,1e-3),0.0,1.0),along=fa/48.0*6.2831853*dh,kind=oA(p);
+vec4 ms=oQ(vec2(along,eR),kind);
+vec3 lay=mix(broken,(ms.a>0.985?broken:ms.rgb)*(1.0-0.5*soot),smoothstep(0.35,0.7,x)*smoothstep(0.2,0.6,ms.a));
+lay=mix(lay,col*1.05+0.03,smoothstep(0.86,1.0,x)*0.6);
+if(kind>0.5&&kind<1.5)
+{
+float rbar=1.0-smoothstep(0.003,0.006,abs(eR-0.05-0.008*sin(along*9.0+B.y)));
+rbar=max(rbar,1.0-smoothstep(0.003,0.006,abs(eR-0.11-0.008*sin(along*7.0+B.y*2.0))));
+lay=mix(lay,vec3(0.20,0.10,0.06)*(0.8+0.4*oa(vec2(along*40.0,B.y))),rbar*step(eR,ch-0.01));
+}
+broken=lay;
+}
+col=mix(col,broken,bite);
+col*=1.0-0.5*(1.0-smoothstep(0.0,0.025,abs(eR-ch)))*step(0.004,ch);
+}
+}
+if(oj>0)
+{
+oV=0.0;oaI=0.0;oat=0.0;oaJ=1.0;oai=col;oaj=col;
+float grow=clamp((acc-0.8)/2.5,0.0,1.0);
+for(int h=0;h<oj;h++)
+oaw(col,dn,oaM[h].xyz,oaK[h].xyz,oaM[h].w,oaK[h].w,obm[h],V,grow);
+col=mix(mix(col*oaJ,oaj,oat*(1.0-oV)),oai,oV);
+}
+c.rgb=col;
+if(dot(dn,dn)>0.0)n=normalize(n+dn);
+}
+float oa3(float s,float t)
+{
+return textureLod(inTex14,vec2(fract(s),t),0.0).r;
+}
+#ifndef OPFX_NO_LIGHT
+float getHorizontalShadow(vec2 hL,float lightShadowT,float invLightRadiusSq)
+{
+float shadowAngle=atan(hL.x,hL.y)*0.15915494309+0.5;
+float hNormalisedDistance=saturate(dot(hL,hL)*invLightRadiusSq);
+float pd=sqrt(hNormalisedDistance);
+float radius=inversesqrt(max(invLightRadiusSq,1e-6));
+float occ=1.0;
+for(int i=-2;i<=2;++i)
+occ=min(occ,oa3(shadowAngle+float(i)*0.006,lightShadowT));
+float spread=OPFX_LIGHT_SIZE*max(pd-occ,0.0)/(max(occ,0.02)*max(pd,0.02)*radius*12.566);
+spread=min(spread,OPFX_MAX_SPREAD);
+float lit=0.0;
+for(int i=0;i<OPFX_SHADOW_TAPS;++i)
+{
+float o=((float(i)+0.5)/float(OPFX_SHADOW_TAPS))*2.0-1.0;
+float range=oa3(shadowAngle+o*spread,lightShadowT);
+lit+=saturate(1.0-(hNormalisedDistance-range*range)/(0.015+spread*0.5));
+}
+return lit/float(OPFX_SHADOW_TAPS);
+}
+#else
+float getHorizontalShadow(vec2 hL,float lightShadowT,float invLightRadiusSq)
+{
+float shadow=0.0;
+float shadowAngle=atan(hL.x,hL.y)*0.15915494309+0.5;
+float hNormalisedDistance=saturate(dot(hL,hL)*invLightRadiusSq);
+float s=shadowAngle;
+float lightRange=texture(inTex14,vec2(s,lightShadowT)).r;
+return saturate(1.0-(hNormalisedDistance-(lightRange*lightRange))/(0.015));
+}
+#endif
+@@end
+@@patch unified.frag falloff input
+	mediump	vec3 pixelToLight = lightPos.xyz - wsPosition;
+	float lightDist2 = dot(pixelToLight, pixelToLight);
+	mediump	float attenDist = max(0.0, 1.0 - lightDist2 * lightPos.w);
+	attenDist *= attenDist;
+@@with
+#ifndef OPFX_NO_LIGHT
+mediump	vec3 pixelToLight=lightPos.xyz-wsPosition;
+float lightDist2=dot(pixelToLight,pixelToLight);
+float oby=lightDist2*lightPos.w;
+mediump	float attenDist=max(0.0,1.0-oby);
+attenDist*=attenDist;
+#else
+mediump	vec3 pixelToLight=lightPos.xyz-wsPosition;
+float lightDist2=dot(pixelToLight,pixelToLight);
+mediump	float attenDist=max(0.0,1.0-lightDist2*lightPos.w);
+attenDist*=attenDist;
+#endif
+@@end
+@@patch unified.frag diffuse, core and bounce
+	// phong light
+	mediump float lightIntensity = getPhongLighting(pixelToLightDir, wsView, wsNormal, specularMask);
+	return lightColor.rgb * (lightIntensity * attenDist);
+}
+@@with
+mediump float lightIntensity=getPhongLighting(pixelToLightDir,wsView,wsNormal,specularMask);
+#ifndef OPFX_NO_LIGHT
+float oa1=dot(pixelToLightDir,wsNormal);
+float oag=oa1*0.5+0.5;
+oag*=oag;
+float oax=saturate(oa1);
+lightIntensity=max(0.0,lightIntensity+OPFX_LAMBERT*(oax-oag));
+float oaH=mix(1.0,1.6/(1.0+oby),OPFX_HOTSPOT);
+float oaF=oaq?0.0:OPFX_BOUNCE*(1.0-0.5*oax);
+#else
+float oaH=1.0,oaF=0.0;
+#endif
+#ifndef OPFX_NO_BLOOD
+if(oc>0.0)
+{
+vec3 obA=normalize(pixelToLightDir+wsView);
+oi+=lightColor.rgb*(pow(saturate(dot(oq,obA)),OPFX_WET_POWER)*OPFX_WET_SPEC*oaH*attenDist);
+}
+#endif
+return lightColor.rgb*((lightIntensity*oaH+oaF)*attenDist);
+}
+@@end
+@@patch unified.frag light field: room boxes
+	if (lightColor.w > 0.0)
+	{
+@@with
+#ifndef OPFX_NO_LIGHT
+if(lightColor.w>0.0&&ov<0.0)
+{
+#else
+if(lightColor.w>0.0)
+{
+#endif
+@@end
+@@patch unified.frag light field: 2D shadows
+	if (lightColor.w < 0.0)
+	{
+@@with
+#ifndef OPFX_NO_LIGHT
+if(lightColor.w<0.0&&ov<0.0)
+{
+#else
+if(lightColor.w<0.0)
+{
+#endif
+@@end
+@@patch unified.frag light field: visibility
+	// spotlight attenuation
+@@with
+#ifndef OPFX_NO_LIGHT
+if(ov>=0.0)attenDist*=ov;
+#endif
+@@end
+@@patch unified.frag light field: setup
+	for (uint i = 0U; i < clusterData.y; ++i)
+	{
+		uint elemIdx = texelFetch(inTex11, ivec2(listStart + i, listY), 0).g;
+@@with
+#ifndef OPFX_NO_LIGHT
+vec2 oav=vec2(0.0);
+if(opfxLFBox.z>0.0&&opfxLightOn>0.5)
+{
+oav=(wsPosition.xz+wsNormal.xz*OPFX_LF_WALL_STEP-opfxLFBox.xy)/opfxLFBox.zw;
+oaq=all(greaterThan(oav,vec2(0.002)))&&all(lessThan(oav,vec2(0.998)));
+}
+mediump vec3 oal=vec3(0.0);
+#endif
+for(uint i=0U;i<clusterData.y;++i)
+{
+uint elemIdx=texelFetch(inTex11,ivec2(listStart+i,listY),0).g;
+@@end
+@@patch unified.frag light field: apply
+		mediump vec4 lightLimits	= texelFetch(inTex13, ivec2(3, elemIdx), 0);
+
+		lightContributions += doLight(lightPos, lightColor, lightDir, lightLimits, wsView, wsPosition, wsNormal, specularMask);
+	}
+@@with
+#ifndef OPFX_NO_LIGHT
+mediump vec4 lightLimits=texelFetch(inTex13,ivec2(3,elemIdx),0);
+ov=-1.0;
+if(oaq&&float(elemIdx)<opfxLFN)
+{
+float obx=4.0/float(textureSize(opfxLFVis,0).x);
+vec2 obB=vec2(float(elemIdx%8u),float(elemIdx/8u));
+ov=textureLod(opfxLFVis,(obB+clamp(oav,vec2(obx),vec2(1.0-obx)))*0.125,0.0).r;
+}
+oal+=doLight(lightPos,lightColor,lightDir,lightLimits,wsView,wsPosition,wsNormal,specularMask);
+}
+if(oaq)
+oal+=max(textureLod(opfxLF,oav,0.0).rgb-textureLod(opfxLFDir,oav,0.0).rgb,vec3(0.0))*OPFX_LF_BOUNCE;
+lightContributions+=oal;
+#else
+mediump vec4 lightLimits=texelFetch(inTex13,ivec2(3,elemIdx),0);
+lightContributions+=doLight(lightPos,lightColor,lightDir,lightLimits,wsView,wsPosition,wsNormal,specularMask);
+}
+#endif
+@@end
+@@patch unified.frag wall openings, unlit
+	wsNormal = normalize(pxNormal);
+#endif
+@@with
+wsNormal=normalize(pxNormal);
+#endif
+#ifndef OPFX_NO_WALLDMG
+#if !defined(IS_HUMAN) && !defined(LIGHTING_ENABLED) && defined(PIXEL_TEXTURE_DIFFUSE) && !defined(PIXEL_ALPHA_TEST)
+if(oar(pxWSPosition.xyz,cross(dFdx(pxWSPosition.xyz),dFdy(pxWSPosition.xyz))))discard;
+#endif
+#if !defined(IS_HUMAN) && !defined(LIGHTING_ENABLED)
+if(oab(pxWSPosition.xyz))discard;
+#endif
+#endif
+@@end
+@@patch unified.frag wall openings, unlit: the functions
+void main (void)
+{
+@@with
+#ifndef LIGHTING_ENABLED
+layout(std430)buffer OpfxHoles{vec4 opfxHoleData[];};
+layout(std430)buffer OpfxDoorHoles{vec4 opfxDoorData[];};
+uniform vec4 opfxHoleBox;
+uniform vec4 opfxHoleDim;
+#define OPFX_OPEN_T 4.3
+float ob(vec2 p)
+{
+vec3 p3=fract(vec3(p.xyx)*0.1031);
+p3+=dot(p3,p3.yzx+33.33);
+return fract((p3.x+p3.y)*p3.z);
+}
+float oa(vec2 x)
+{
+vec2 i=floor(x),f=fract(x);
+f=f*f*(3.0-2.0*f);
+return mix(mix(ob(i),ob(i+vec2(1.0,0.0)),f.x),mix(ob(i+vec2(0.0,1.0)),ob(i+vec2(1.0,1.0)),f.x),f.y);
+}
+vec4 oE(vec2 x)
+{
+vec2 i=floor(x),f=fract(x),o=vec2(0.0);
+float d1=9.0,d2=9.0,h=0.0;
+for(int k=0;k<9;k++)
+{
+vec2 g=vec2(float(k%3-1),float(k/3-1)),c=i+g;
+vec2 r=g+vec2(ob(c),ob(c+17.3))-f;
+float d=dot(r,r);
+if(d<d1){d2=d1;d1=d;o=r;h=ob(c+5.1);}else d2=min(d2,d);
+}
+return vec4(o,sqrt(d2)-sqrt(d1),h);
+}
+vec3 oG(vec3 n){vec3 t=normalize(vec3(-n.z,0.0,n.x));return t.x<-1e-3||(abs(t.x)<=1e-3&&t.z<0.0)?-t:t;}
+float oo(vec2 f,float acc,float ch){return acc+(oa(f*6.0)*0.6+oa(f*21.0)*0.4-0.5)*1.4+(ch-0.5)*0.9+(oa(f*60.0)-0.5)*0.25*min(acc,3.0);}
+float oau(vec3 x,vec3 N,inout float wt)
+{
+vec2 g=(x.xz-opfxHoleBox.xy)/opfxHoleBox.z;
+ivec2 c0=ivec2(floor(g));vec2 f=g-vec2(c0);
+float m=0.30/opfxHoleBox.z;
+ivec2 lo=ivec2(f.x<m?-1:0,f.y<m?-1:0),hi=ivec2(f.x>1.0-m?1:0,f.y>1.0-m?1:0);
+int K=int(opfxHoleDim.z);ivec2 dim=ivec2(opfxHoleDim.xy);
+float s=0.0,best=0.0;
+for(int dz=lo.y;dz<=hi.y;dz++)
+for(int dx=lo.x;dx<=hi.x;dx++)
+{
+ivec2 cc=c0+ivec2(dx,dz);
+if(cc.x<0||cc.y<0||cc.x>=dim.x||cc.y>=dim.y)continue;
+for(int k=0;k<K;k++)
+{
+int hx=(cc.y*dim.x*K+cc.x*K+k)*2;
+vec4 A=opfxHoleData[hx];
+if(A.w<=0.0)break;
+vec4 B=opfxHoleData[hx+1];
+int kb=int(B.w),tq=(kb>>3)&31;
+if((kb&7)!=0||tq==0||dot(N,B.xyz)<0.6)continue;
+vec3 d=x-A.xyz;float pl=dot(d,B.xyz);
+if(abs(pl)>0.06)continue;
+float r=length(d-B.xyz*pl);if(r>0.3)continue;
+float w=1.0-r/0.3,fr=fract(B.w),a=w*w*clamp(A.w/0.07,0.6,2.0)*(fr>0.4?1.5:fr>0.15?2.0:1.0);
+s+=a;if(a>best){best=a;wt=float(tq)/32.0;}
+}
+}
+return s;
+}
+float ow(vec3 x,vec3 N,inout float wt)
+{
+vec3 t=oG(N);vec2 fc=vec2(dot(x,t),x.y);
+float band=3.0*(1.0-smoothstep(0.30,0.55,x.y))+3.0*smoothstep(1.70,1.95,x.y);
+return oo(fc,oau(x,N,wt),oE(fc*16.0).w)-band;
+}
+float oX(vec3 p,vec3 n,vec3 V)
+{
+float wt=0.0,k0=ow(p,n,wt);
+if(k0<OPFX_OPEN_T||wt<=0.0)return-1.0;
+float cv=dot(V,n);if(cv<0.02)return 0.0;
+vec3 st=-V/cv*wt,lat=st-n*dot(st,n);
+if(length(lat.xz)>0.5)return 0.25;
+float prev=k0;
+for(int i=1;i<=4;i++)
+{
+float f=float(i)*0.25,w2=wt;
+float k=f<0.5?ow(p+lat*f,n,w2):ow(p-n*wt+lat*f,-n,w2);
+if(k<OPFX_OPEN_T)return clamp(f-0.25+0.25*(prev-OPFX_OPEN_T)/max(prev-k,1e-3),0.0,1.0);
+prev=k;
+}
+return 2.0;
+}
+bool oar(vec3 p,vec3 n)
+{
+if(opfxHoleDim.x<1.0)return false;
+float l=length(n);if(l<1e-12)return false;n/=l;
+vec3 V=normalize(inEyePos-p);if(dot(n,V)<0.0)n=-n;
+if(abs(n.y)>0.5)return false;
+vec2 g=(p.xz-opfxHoleBox.xy)/opfxHoleBox.z;ivec2 c0=ivec2(floor(g)),dim=ivec2(opfxHoleDim.xy);int K=int(opfxHoleDim.z);
+bool any=false,cut=false;float acc=0.0;
+for(int dz=-1;dz<=1;dz++)for(int dx=-1;dx<=1;dx++)
+{
+ivec2 cc=c0+ivec2(dx,dz);
+if(cc.x<0||cc.y<0||cc.x>=dim.x||cc.y>=dim.y)continue;
+for(int k=0;k<K;k++)
+{
+int hx=(cc.y*dim.x*K+cc.x*K+k)*2;
+vec4 A=opfxHoleData[hx];
+if(A.w<=0.0)break;
+any=true;
+vec4 B=opfxHoleData[hx+1];
+if(dot(n,B.xyz)<0.6)continue;
+vec3 d=p-A.xyz;float pl=dot(d,B.xyz);
+if(abs(pl)>0.06)continue;
+float r=length(d-B.xyz*pl);int kb=int(B.w);
+if((kb&256)==0&&r<A.w*0.9)cut=true;
+if((kb&7)==0&&r<0.3)
+{
+float w=1.0-r/0.3,fr=fract(B.w);
+acc+=w*w*clamp(A.w/0.07,0.6,2.0)*(fr>0.4?1.5:fr>0.15?2.0:1.0);
+}
+}
+}
+if(!any)return false;
+if(cut)return true;
+if(acc>1.2)
+{
+vec3 t=oG(n);vec2 fc=vec2(dot(p,t),p.y);
+if(oo(fc,acc,oE(fc*16.0).w)>2.55)return true;
+}
+return oX(p,n,V)>1.5;
+}
+float oB(float hx,float cut,float seed)
+{
+return cut+0.18*(oa(vec2(hx*2.7,seed))-0.5)+0.08*(oa(vec2(hx*16.0,seed+3.1))-0.5);
+}
+bool oab(vec3 p)
+{
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxDoorData[560+i*4];
+if(A.w==0.0)continue;
+vec4 H=opfxDoorData[563+i*4];
+if(!(H.w>H.z))continue;
+vec4 B=opfxDoorData[561+i*4],U=opfxDoorData[562+i*4];
+vec3 d=p-A.xyz;
+float hx=dot(d,cross(U.xyz,B.xyz)),hy=dot(d,U.xyz);
+if(abs(dot(d,B.xyz))<0.12&&hx>H.x&&hx<H.y&&hy<H.w&&hy>oB(hx,H.z,B.w))return true;
+}
+return false;
+}
+#endif
+void main (void)
+{
+@@end
+@@patch unified.frag blood trails
+	mediump	vec3 lightContributions = getAmbientalLighting(wsNormal);
+@@with
+ol=sqrt(length(dFdx(wsPosition))*length(dFdy(wsPosition)));
+#if !defined(IS_HUMAN) && !defined(OPFX_NO_WALLDMG)
+oaQ(diffuseColor,wsPosition,wsNormal);
+#endif
+#ifndef OPFX_NO_BLOOD
+oaE(diffuseColor,wsPosition,wsNormal);
+#ifndef IS_HUMAN
+if(!oak)
+{
+oaO(diffuseColor,wsPosition,wsNormal);
+oaP(diffuseColor,wsPosition,wsNormal);
+}
+#endif
+#endif
+mediump	vec3 lightContributions=getAmbientalLighting(wsNormal);
+@@end
+@@patch unified.frag sun shafts
+		lightContributions = mix( lightContributions, dirLight, shadowFactor);
+@@with
+lightContributions=mix(lightContributions,dirLight,shadowFactor);
+#ifndef OPFX_NO_LIGHT
+float oam=obr(wsPosition,wsNormal)*(1.0-shadowFactor);
+lightContributions+=dirLight*oam;
+#else
+float oam=0.0;
+#endif
+#ifndef OPFX_NO_BLOOD
+if(oc>0.0)
+oi+=inLightDirColor.rgb*(pow(saturate(dot(oq,normalize(inLightDir+viewDir))),OPFX_WET_SUN_POWER)*OPFX_WET_SUN*saturate(shadowFactor+oam));
+#endif
+@@end
+@@patch unified.frag wet blood
+	#else
+		diffuseColor.rgb *= lightContributions;
+	#endif
+@@with
+#else
+#ifndef OPFX_NO_BLOOD
+oe=max(oe,oc*saturate((diffuseColor.r-max(diffuseColor.g,diffuseColor.b))*4.0-0.3));
+#endif
+diffuseColor.rgb*=lightContributions;
+#ifndef OPFX_NO_BLOOD
+oi*=0.35/max(0.35,max(oi.r,max(oi.g,oi.b)));
+diffuseColor.rgb+=(oi+lightContributions*oh)*oe;
+#endif
+#endif
+@@end
+@@patch unified.frag highlight roll-off
+	outFragColor0 = diffuseColor;
+}
+@@with
+#ifndef OPFX_NO_LIGHT
+#ifndef WATER
+{
+#define OPFX_KNEE	0.80
+vec3 oaG=max(diffuseColor.rgb,vec3(0.0));
+float obt=max(oaG.r,max(oaG.g,oaG.b));
+if(obt>OPFX_KNEE)
+{
+float obo=1.0-OPFX_KNEE;
+vec3 obw=oaG*((OPFX_KNEE+obo*(1.0-exp(-(obt-OPFX_KNEE)/obo)))/obt);
+vec3 obz=mix(oaG,OPFX_KNEE+obo*(1.0-exp(-(oaG-OPFX_KNEE)/obo)),step(OPFX_KNEE,oaG));
+diffuseColor.rgb=mix(obw,obz,0.5);
+}
+}
+#endif
+#endif
+outFragColor0=diffuseColor;
+}
+@@end
+@@patch color_correction_common.h glow
+	vec3 outColor = texture( inTex0, uv).rgb; // scene color
+@@with
+vec3 outColor=texture(inTex0,uv).rgb;
+#ifndef OPFX_NO_LIGHT
+{
+#define OPFX_GLOW_RADIUS		0.035
+#define OPFX_GLOW_THRESHOLD	0.85
+#define OPFX_GLOW_STRENGTH		0.25
+vec2 obq=vec2(inScreenResolution.y*inScreenResolution.z,1.0)*OPFX_GLOW_RADIUS;
+vec3 obp=vec3(0.0);
+vec3 obn=vec3(0.0);
+float obu=0.0;
+for(int i=0;i<24;++i)
+{
+float a=float(i)*2.39996;
+float r=sqrt((float(i)+0.5)/24.0);
+vec3 s=textureLod(inTex0,uv+vec2(cos(a),sin(a))*r*obq,0.0).rgb;
+float w=1.0-0.75*r;
+obp+=s*w;
+obn+=max(s-vec3(OPFX_GLOW_THRESHOLD),vec3(0.0))*w;
+obu+=w;
+}
+vec3 obv=obp/obu;
+vec3 obs=max(obn/obu-max(obv-vec3(OPFX_GLOW_THRESHOLD),vec3(0.0)),vec3(0.0));
+outColor+=min(obs*(OPFX_GLOW_STRENGTH/(1.0-OPFX_GLOW_THRESHOLD)),vec3(0.20));
+}
+#endif
+@@end
