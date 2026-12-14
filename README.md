@@ -20,26 +20,13 @@ This is fully AI coded, thanks Claude.
 
 ## Building
 
-To build it, put this repo and [overpressure-core](https://github.com/WaifuLiller/overpressure-core) together in one folder (both keep the same layout: the mod in `Overpressure_Doors/`, its source under `tools/`, the shared engine and tools in core's `tools/`), then run its build script under `tools/` with the game closed. The plugins need the Door Kickers 2 Modloader (dk2ml) and the Windows SDK (Visual Studio 2022).
+To build it, put this repo and overpressure-core (the shared engine and tools; not public yet) together in one folder (both keep the same layout: the mod in `Overpressure_Doors/`, its source under `tools/`, the shared engine and tools in core's `tools/`), then run its build script under `tools/` with the game closed. The plugins need the Door Kickers 2 Modloader (dk2ml) and the Windows SDK (Visual Studio 2022).
 
 ## The other OVERPRESSURE mods
 
-- [overpressure-core](https://github.com/WaifuLiller/overpressure-core)
-- [overpressure-blood](https://github.com/WaifuLiller/overpressure-blood)
-- [overpressure-brass](https://github.com/WaifuLiller/overpressure-brass)
-- [overpressure-damage](https://github.com/WaifuLiller/overpressure-damage)
-- [overpressure-debris](https://github.com/WaifuLiller/overpressure-debris)
-- [overpressure-devtools](https://github.com/WaifuLiller/overpressure-devtools)
-- [overpressure-diagnostics](https://github.com/WaifuLiller/overpressure-diagnostics)
 - [overpressure-drag](https://github.com/WaifuLiller/overpressure-drag)
-- [overpressure-effects](https://github.com/WaifuLiller/overpressure-effects)
-- [overpressure-friendlyfire](https://github.com/WaifuLiller/overpressure-friendlyfire)
-- [overpressure-lighting](https://github.com/WaifuLiller/overpressure-lighting)
-- [overpressure-medical](https://github.com/WaifuLiller/overpressure-medical)
-- [overpressure-misc](https://github.com/WaifuLiller/overpressure-misc)
-- [overpressure-slowmotion](https://github.com/WaifuLiller/overpressure-slowmotion)
 - [overpressure-smoke](https://github.com/WaifuLiller/overpressure-smoke)
 
 ---
 
-Published from the mods' working repo (cf6ca6b).
+Published from the mods' working repo (cbf6663).
