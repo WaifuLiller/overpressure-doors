@@ -1,0 +1,342 @@
+@@opfx-shader-parts 2 e83ae621 doordmg
+@@part 4
+float ob(vec2 p)
+{
+vec3 p3=fract(vec3(p.xyx)*0.1031);
+p3+=dot(p3,p3.yzx+33.33);
+return fract((p3.x+p3.y)*p3.z);
+}
+float oa(vec2 x)
+{
+vec2 i=floor(x),f=fract(x);
+f=f*f*(3.0-2.0*f);
+return mix(mix(ob(i),ob(i+vec2(1.0,0.0)),f.x),mix(ob(i+vec2(0.0,1.0)),ob(i+vec2(1.0,1.0)),f.x),f.y);
+}
+@@end
+@@part 8
+layout(std430)buffer OpfxDoorHoles{vec4 opfxDoorData[];};
+uniform vec4 opfxHoleBox;
+uniform vec4 opfxHoleDim;
+@@end
+@@part 10
+uniform sampler2D opfxDoorBreach;
+float oB(float hx,float cut,float seed)
+{
+return cut+0.18*(oa(vec2(hx*2.7,seed))-0.5)+0.08*(oa(vec2(hx*16.0,seed+3.1))-0.5);
+}
+bool oab(vec3 p)
+{
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxDoorData[560+i*4];
+if(A.w==0.0)continue;
+vec4 H=opfxDoorData[563+i*4];
+if(!(H.w>H.z))continue;
+vec4 B=opfxDoorData[561+i*4],U=opfxDoorData[562+i*4];
+vec3 d=p-A.xyz;
+float hx=dot(d,cross(U.xyz,B.xyz)),hy=dot(d,U.xyz);
+if(abs(dot(d,B.xyz))<0.12&&hx>H.x&&hx<H.y&&hy<H.w&&hy>oB(hx,H.z,B.w))return true;
+}
+return false;
+}
+@@end
+@@part 11
+vec4 oE(vec2 x)
+{
+vec2 i=floor(x),f=fract(x),o=vec2(0.0);
+float d1=9.0,d2=9.0,h=0.0;
+for(int k=0;k<9;k++)
+{
+vec2 g=vec2(float(k%3-1),float(k/3-1)),c=i+g;
+vec2 r=g+vec2(ob(c),ob(c+17.3))-f;
+float d=dot(r,r);
+if(d<d1){d2=d1;d1=d;o=r;h=ob(c+5.1);}else d2=min(d2,d);
+}
+return vec4(o,sqrt(d2)-sqrt(d1),h);
+}
+float oA(vec3 p){float h=ob(floor(p.xz/8.0+0.31)+0.37);return h<0.5?0.0:h<0.78?1.0:2.0;}
+vec4 oQ(vec2 fc,float kind)
+{
+if(oa(fc*15.0+kind*3.1)>0.8)return vec4(0.0,0.0,0.0,1.0);
+float g=oa(fc*90.0),v,h,core=0.0;
+vec3 face;
+if(kind>1.5)
+{
+vec4 st=oE(fc*7.0+oa(fc*11.0)*0.6);
+v=st.w;h=smoothstep(0.04,0.2,st.z)*(0.8+0.2*(1.0-dot(st.xy,st.xy)));
+face=mix(vec3(0.44,0.41,0.37),vec3(0.68,0.64,0.57),v)*(0.85+0.3*fract(v*7.3))*(0.86+0.28*g);
+}
+else
+{
+vec2 sz=kind<0.5?vec2(0.225,0.075):vec2(0.4,0.2);
+vec2 q=fc/sz;
+q.x+=0.5*mod(floor(q.y),2.0);
+vec2 id=floor(q),f=fract(q),e=min(f,1.0-f)*sz;
+v=ob(id+kind*7.0);
+h=smoothstep(0.003,0.011,min(e.x,e.y)+0.004*(g-0.5));
+core=kind>0.5&&v>0.92&&abs(fract(f.x*2.0)-0.5)<0.27&&abs(f.y-0.5)<0.3?1.0:0.0;
+face=kind<0.5?vec3(0.52,0.25,0.16)*(0.7+0.5*v):vec3(0.57,0.57,0.55)*(0.85+0.25*v);
+face=mix(face*(0.86+(0.32-0.16*kind)*g),vec3(0.22,0.21,0.2),core);
+}
+return vec4(mix(vec3(0.61,0.59,0.55)*(0.88+0.24*g),face,h),min(h*(0.95-0.8*core)+0.03*g,0.98));
+}
+float oV,oaI,oat,oaJ;vec3 oai,oaj;
+void oa6(vec3 col,inout vec3 dn,vec2 u,vec2 vt,vec2 lt,vec3 t,vec3 b,int mat,float kf,float seed,float R,float grow,vec4 fm)
+{
+bool ex=kf>0.4,gouge=kf>0.15&&kf<0.35,wd=mat==1,mt=mat==2,hard=mat==0||mat==6;
+float ra=seed*6.2831853,cr=cos(ra),sn=sin(ra);
+mat2 toC=mat2(cr,-sn,sn,cr);
+float ef=smoothstep(1.0,0.8,length(u));
+vec2 u0=toC*u;
+u=u0;vt=toC*vt;lt=toC*lt;vt*=min(1.0,3.0/max(length(vt),1e-3));
+vec2 s=wd?vec2(0.55,1.8):vec2(1.0);
+vec2 dir=normalize(u*s+1e-5);
+float nz=oa(dir*2.3+seed*31.0)*0.55+oa(dir*6.0+seed*17.0)*0.35+oa(dir*11.0+seed*5.0)*0.1;
+float hs=fract(seed*5.37);
+float poly=1.0;
+if(hard)
+{
+float K=6.0+floor(hs*4.0),th=(atan(dir.y,dir.x)/6.2831853+0.5)*K,ci=floor(th),D=6.2831853/K,a=(th-ci)*D;
+float r0=0.62+0.6*ob(vec2(mod(ci,K),seed*7.1)),r1=0.62+0.6*ob(vec2(mod(ci+1.0,K),seed*7.1));
+poly=r0*r1*sin(D)/(r0*sin(a)+r1*sin(D-a))*(0.95+0.09*oa(dir*13.0+seed*3.0));
+}
+float rc=min((gouge?0.62:ex?0.5:hard?0.2+0.42*hs*hs:0.4)*(1.0+0.3*grow)*(hard?(0.88+0.24*nz)*poly:0.72+0.56*nz),0.7);
+float DS=gouge?0.4:ex?0.45:mt?0.15:wd?0.3:hard?0.25+0.35*rc:0.2,kq=DS/(rc*rc);
+vec2 us=u*s,vs=vt*s;
+float C=kq*dot(us,us)-DS;
+if(C<0.0)
+{
+float A=kq*dot(vs,vs),B=1.0-2.0*kq*dot(us,vs);
+u-=vt*(A<1e-5?-C/B:(-B+sqrt(max(B*B-4.0*A*C,0.0)))/(2.0*A));
+}
+float r=length(u*s),x=r/rc,px=ol/R;
+float bowl=1.0-smoothstep(rc-px,rc+px,r),D=bowl*(1.0-x*x);
+float rb=gouge?0.0:(ex?0.09:0.08+0.05*hs)*(mt?1.4:1.0)*(0.55+0.9*oa(dir*4.0+seed*23.0));
+float bore=1.0-smoothstep(rb*0.6-px,rb*1.45+px,r);
+float gr=oa(u*24.0+seed*9.0),str=oa(vec2(u.x*2.0,u.y*18.0)+seed*5.0);
+vec4 vv=oE(u*6.0+seed*13.0);
+vec2 ls=lt*s;
+float sh=bowl*smoothstep(-0.1,0.7,kq*dot(ls,ls)*DS*D-1.0+2.0*kq*dot(u*s,ls));
+float lw=dot(col,vec3(0.3,0.59,0.11));
+vec3 ic=hard?mix(col,vec3(lw),0.25)*vec3(1.0,0.97,0.92)*(0.72+0.32*gr*(0.5+vv.w))*(0.8+0.2*smoothstep(0.0,0.1,vv.z))*mix(0.32,0.88,smoothstep(0.22,0.5,rc))
+:wd?vec3(0.68,0.52,0.33)*(0.7+0.45*str)
+:mt?vec3(0.66,0.66,0.68)*(0.75+0.35*gr):col*0.4;
+if(hard&&fm.z>=0.0&&rc>0.4)
+{
+vec2 du=transpose(toC)*(u-u0)*R;
+vec4 ms=oQ(fm.xy+vec2(du.x*fm.w,du.y),fm.z);
+ic=mix(ic,ms.a>0.985?ic:ms.rgb*(0.7+0.3*ms.a)*(0.2+0.8*lw/0.62),smoothstep(0.45,0.7,D)*smoothstep(0.4,0.55,rc));
+}
+float sl=min(2.0*DS*x/rc,1.6)*bowl,bk=clamp(1.0+0.75*sl*dot(-dir,normalize(ls+1e-5))+0.25*(vv.y-0.5)*bowl,0.3,1.35);
+ic*=1.0-0.3*smoothstep(rc-0.07-px,rc-px,r)*bowl;
+ic=mix(ic*bk*(1.0-0.65*D)*(1.0-0.6*sh)*(gouge?0.75+0.45*vv.w:1.0),vec3(0.03,0.025,0.02),bore);
+float rr=hard?rc*(1.06+(0.15+0.35*grow)*vv.w):wd?rc*(1.2+1.3*str):rc*(mt?1.15:1.1+0.5*oa(dir*14.0+seed));
+float ring=(1.0-smoothstep(rr-px,rr+px,r))*ef*(hard?step(0.3,vv.w):1.0)*(gouge?0.5:0.9);
+vec3 rcol=hard?mix(col,vec3(lw),0.2)*1.14:wd?ic*1.05:mt?vec3(0.6,0.6,0.62):col*0.55;
+if(hard&&!gouge&&rc>0.3)
+{
+float an=atan(u.y,u.x)*2.5+nz*4.0+oa(u*3.0+seed)*1.5;
+float id=mod(floor(an/3.14159265+0.5),5.0),L=rc*(1.3+1.4*ob(vec2(id,seed*7.0)));
+float ck=(1.0-smoothstep(px*0.4,px*1.4,abs(sin(an))*r*0.4))*smoothstep(L,L*0.6,r)*step(rc,r);
+oaJ*=1.0-0.55*ck*ef*step(0.5,ob(vec2(id+3.0,seed)));
+}
+oai=mix(oai,ic,bowl*(D+0.001>=oaI?1.0:1.0-oV));
+oV=max(oV,bowl);oaI=max(oaI,D+0.001*bowl);
+oaj=mix(oaj,rcol,ring);oat=max(oat,ring);
+vec2 g=-dir*min(0.7*DS*x/rc,0.8)*bowl+vv.xy*(ring*(hard?0.3:0.2)+(gouge?bowl*0.8:0.0));
+g=transpose(toC)*g;
+dn+=t*g.x+b*g.y;
+}
+void oaw(vec3 col,inout vec3 dn,vec3 q,vec3 N,float R,float kind,vec3 P,vec3 V,float grow)
+{
+vec3 t=normalize(abs(N.y)<0.9?cross(vec3(0.0,1.0,0.0),N):cross(vec3(1.0,0.0,0.0),N)),b=cross(N,t);
+vec2 u=vec2(dot(q,t),dot(q,b))/R;
+if(dot(u,u)>=1.0)return;
+int mat=int(kind)&7;
+vec3 L=normalize(vec3(0.0,1.0,0.0)+N),w=P+q,tw=vec3(-N.z,0.0,N.x);
+oa6(col,dn,u,vec2(dot(V,t),dot(V,b))/max(dot(V,N),0.25),vec2(dot(L,t),dot(L,b))/max(dot(L,N),0.3),t,b,mat==4||mat==5?3:mat,fract(kind),
+ob(P.xz*37.1+vec2(P.y*11.3,P.y*5.7)),R,grow,abs(N.y)<0.5?vec4(dot(w,tw),w.y,oA(w),dot(t,tw)):vec4(-1.0));
+}
+@@end
+@@part 13
+#define OPFX_HMAX 8
+vec4 oaM[OPFX_HMAX];vec4 oaK[OPFX_HMAX];vec3 obm[OPFX_HMAX];int oj=0;
+void oW(vec3 q,vec3 N,float R,float kind,vec3 P)
+{
+if(oj>=OPFX_HMAX)return;
+oaM[oj]=vec4(q,R);oaK[oj]=vec4(N,kind);obm[oj]=P;oj++;
+}
+@@end
+@@part 18
+float doorThru=0.0;
+for(int i=0;i<8;i++)
+{
+vec4 S=opfxDoorData[i];
+if(S.w<=0.0)continue;
+vec3 ds=p-S.xyz;
+if(dot(ds,ds)>S.w*S.w)continue;
+for(int k=0;k<24;k++)
+{
+int hx=8+(i*24+k)*2;
+vec4 A=opfxDoorData[hx];
+if(A.w<=0.0)break;
+vec3 d=p-A.xyz;
+if(dot(d,d)>A.w*A.w*9.0)continue;
+vec4 B=opfxDoorData[hx+1];
+{
+float fb=abs(dot(n,B.xyz)),pb=dot(d,B.xyz);
+if(fb>0.6&&abs(pb)<0.1&&int(B.w)!=5&&abs(fract(B.w*2.0)-0.5)>0.2)
+{
+vec3 q=d-B.xyz*pb;float c=A.w*0.3;
+doorThru+=c*c/max(dot(q,q),1e-6);
+}
+}
+if(dot(d,d)>A.w*A.w*3.0)continue;
+if(dot(n,B.xyz)<0.6)continue;
+float pl=dot(d,B.xyz);
+if(abs(pl)>0.04)continue;
+oW(d-B.xyz*pl,B.xyz,A.w,B.w,vec3(float(i*24+k)*1.731,0.37,0.0));
+}
+}
+if(doorThru>1.0&&!dbg)discard;
+#ifndef TERRAIN
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxDoorData[560+i*4];
+if(A.w==0.0)continue;
+vec3 d=p-A.xyz;
+vec4 B=opfxDoorData[561+i*4],U=opfxDoorData[562+i*4],H=opfxDoorData[563+i*4];
+if(H.w>H.z)
+{
+float hx=dot(d,cross(U.xyz,B.xyz)),hy=dot(d,U.xyz);
+if(abs(dot(d,B.xyz))<0.12&&hx>H.x&&hx<H.y&&hy<H.w)
+{
+float edge=oB(hx,H.z,B.w);
+if(dbg)col=vec3(0.0,1.0,0.6);
+else if(hy>edge)discard;
+float tb=1.0-smoothstep(0.0,0.07,edge-hy);
+col=mix(col,vec3(0.62,0.50,0.34)*(0.55+0.45*oa(vec2(hx*40.0,hy*5.0))),tb*0.8);
+col*=1.0-0.5*tb*oa(vec2(hx*9.0,B.w+7.0));
+}
+}
+if(A.w<0.0)continue;
+if(dot(d,d)>A.w*A.w*2.0)continue;
+float fn=dot(n,B.xyz);
+if(abs(dot(d,B.xyz))>0.09||abs(fn)<0.5)continue;
+float back=fn<0.0?-1.0:1.0;
+vec3 Lx=cross(U.xyz,B.xyz);
+vec2 cu=vec2(dot(d,Lx)*back,dot(d,U.xyz))/A.w;
+if(max(abs(cu.x),abs(cu.y))>=0.99)continue;
+if(dbg){col=vec3(1.0,0.8,0.0);continue;}
+float ci=mod(floor(B.w*2.3),2.0),mi=mod(floor(B.w*5.7),2.0)>0.5?-1.0:1.0;
+vec2 uv=vec2((ci+clamp(cu.x*mi*0.5+0.5,0.002,0.998))*0.5,clamp(-cu.y*0.5+0.5,0.002,0.998));
+vec4 ck=textureLod(opfxDoorBreach,uv,clamp(log2(ol*1024.0/(2.0*A.w)),0.0,6.0));
+float soot=clamp((1.0-length(cu*vec2(1.3,0.9))/0.6)*U.w,0.0,0.85)*(0.55+0.45*oa(cu*14.0+B.w));
+float raw=clamp(ck.a/0.6,0.0,1.0),thru=smoothstep(0.8,0.95,ck.a);
+col*=1.0-0.75*soot;
+col=mix(col,vec3(0.62,0.50,0.34)*(1.0-0.7*soot),raw*(1.0-thru));
+col*=ck.r;
+if(thru>0.5&&!dbg)discard;
+col=mix(col,vec3(0.015,0.012,0.01),thru);
+vec2 nc=(ck.gb*2.0-1.0)*vec2(mi*back,1.0)*(1.0-thru);
+dn+=Lx*nc.x+U.xyz*nc.y;
+}
+#endif
+@@end
+@@part 20
+void oaQ(inout vec4 c,vec3 p,inout vec3 n)
+{
+vec3 dn=vec3(0.0),V=normalize(inEyePos-p);
+bool dbg=opfxHoleDim.w>0.5;
+if(opfxHoleBox.w<0.5){if(dbg)c.rgb=mix(c.rgb,vec3(1.0,0.0,0.0),0.4);return;}
+vec2 g=(p.xz-opfxHoleBox.xy)/opfxHoleBox.z;
+if(dbg&&g.x>=0.0&&g.y>=0.0&&g.x<opfxHoleDim.x&&g.y<opfxHoleDim.y)c.rgb=mix(c.rgb,vec3(0.2,0.4,1.0),0.15);
+vec3 col=c.rgb,col0=col,tc;
+float acc=0.0;
+#ifndef OPFX_NO_WALLDMG
+@@use 17
+#endif
+oj=0;
+#ifndef OPFX_NO_DOORDMG
+@@use 18
+#endif
+#ifndef OPFX_NO_WALLDMG
+@@use 19
+#endif
+if(oj>0)
+{
+oV=0.0;oaI=0.0;oat=0.0;oaJ=1.0;oai=col;oaj=col;
+float grow=clamp((acc-0.8)/2.5,0.0,1.0);
+for(int h=0;h<oj;h++)
+oaw(col,dn,oaM[h].xyz,oaK[h].xyz,oaM[h].w,oaK[h].w,obm[h],V,grow);
+col=mix(mix(col*oaJ,oaj,oat*(1.0-oV)),oai,oV);
+}
+c.rgb=col;
+if(dot(dn,dn)>0.0)n=normalize(n+dn);
+}
+@@end
+@@part 32
+#if !defined(IS_HUMAN) && !defined(LIGHTING_ENABLED) && (defined(VERTEX_TEXCOORD1) || !defined(VERTEX_MULTIPLY_COLOR))
+if(oab(pxWSPosition.xyz))discard;
+#endif
+@@end
+@@part 34
+layout(std430)buffer OpfxDoorHoles{vec4 opfxDoorData[];};
+uniform vec4 opfxHoleBox;
+uniform vec4 opfxHoleDim;
+@@end
+@@part 36
+float ob(vec2 p)
+{
+vec3 p3=fract(vec3(p.xyx)*0.1031);
+p3+=dot(p3,p3.yzx+33.33);
+return fract((p3.x+p3.y)*p3.z);
+}
+float oa(vec2 x)
+{
+vec2 i=floor(x),f=fract(x);
+f=f*f*(3.0-2.0*f);
+return mix(mix(ob(i),ob(i+vec2(1.0,0.0)),f.x),mix(ob(i+vec2(0.0,1.0)),ob(i+vec2(1.0,1.0)),f.x),f.y);
+}
+@@end
+@@part 37
+vec4 oE(vec2 x)
+{
+vec2 i=floor(x),f=fract(x),o=vec2(0.0);
+float d1=9.0,d2=9.0,h=0.0;
+for(int k=0;k<9;k++)
+{
+vec2 g=vec2(float(k%3-1),float(k/3-1)),c=i+g;
+vec2 r=g+vec2(ob(c),ob(c+17.3))-f;
+float d=dot(r,r);
+if(d<d1){d2=d1;d1=d;o=r;h=ob(c+5.1);}else d2=min(d2,d);
+}
+return vec4(o,sqrt(d2)-sqrt(d1),h);
+}
+@@end
+@@part 39
+float oB(float hx,float cut,float seed)
+{
+return cut+0.18*(oa(vec2(hx*2.7,seed))-0.5)+0.08*(oa(vec2(hx*16.0,seed+3.1))-0.5);
+}
+bool oab(vec3 p)
+{
+for(int i=0;i<8;i++)
+{
+vec4 A=opfxDoorData[560+i*4];
+if(A.w==0.0)continue;
+vec4 H=opfxDoorData[563+i*4];
+if(!(H.w>H.z))continue;
+vec4 B=opfxDoorData[561+i*4],U=opfxDoorData[562+i*4];
+vec3 d=p-A.xyz;
+float hx=dot(d,cross(U.xyz,B.xyz)),hy=dot(d,U.xyz);
+if(abs(dot(d,B.xyz))<0.12&&hx>H.x&&hx<H.y&&hy<H.w&&hy>oB(hx,H.z,B.w))return true;
+}
+return false;
+}
+@@end
+@@part 40
+#ifndef IS_HUMAN
+oaQ(diffuseColor,wsPosition,wsNormal);
+#endif
+@@end
