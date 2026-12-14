@@ -18,10 +18,6 @@ Other mods in the OVERPRESSURE series:
 
 This is fully AI coded, thanks Claude.
 
-## Building
-
-To build it, put this repo and overpressure-core (the shared engine and tools; not public yet) together in one folder (both keep the same layout: the mod in `Overpressure_Doors/`, its source under `tools/`, the shared engine and tools in core's `tools/`), then run its build script under `tools/` with the game closed. The plugins need the Door Kickers 2 Modloader (dk2ml) and the Windows SDK (Visual Studio 2022).
-
 ## The other OVERPRESSURE mods
 
 - [overpressure-drag](https://github.com/WaifuLiller/overpressure-drag)
