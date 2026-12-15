@@ -6,6 +6,10 @@ OVERPRESSURE: Doors adds full physics to doors! Blow doors off hinges with power
 
 Kicking open doors makes them swing freely on its hinges, allowing to be pushed and moved by a character merely walking into them or bullets hitting the door and it also dynamically blocks line of sight, making those room entries a little more dynamic and dangerous when that door swings a little too far back! You also have the ability to pick the angle a door opens when you normally go to open it. 
 
+Left click: Opens door normally
+
+Right click: Finer door control
+
 Requires dk2ml: https://github.com/gabrweu/doorkickers-modloader/
 
 Please restart the game fully, even after the game restarts for you when changing mods.
@@ -19,6 +23,8 @@ Other mods in the OVERPRESSURE series:
 [ OVERPRESSURE: Drag](https://steamcommunity.com/sharedfiles/filedetails/?id=3856062039)
 
 This is fully AI coded, thanks Claude.
+
+git: https://github.com/WaifuLiller/overpressure-doors
 
 ## The other OVERPRESSURE mods
 

@@ -31,7 +31,7 @@
 #include "../shared/opfx_doorhand.h"
 #include "../shared/opfx_doorhalf.h"   /* 0.5.0: doors broken in half, drawn by the engine's door damage */   /* 2026-12-13: the hand on doors is OVERPRESSURE Misc's */
 
-DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION, "OVERPRESSURE Doors", "0.6.2", "Liller", "", 114);   /* last: the game version it was made for */
+DK2ML_PLUGIN_MANIFEST(DK2ML_API_VERSION, "OVERPRESSURE Doors", "0.6.5", "Liller", "", 115);   /* last: the game version it was made for */
 
 static const DK2ML_API* api;
 
@@ -146,17 +146,27 @@ static Pending g_pend[16];
  * ModifiableParamsList (its base, at 0), so the game's own lookup reads it. The square root of force / 200 (the
  * Breaching Charge, which throws as before): Slap Charge 25 -> 0.45 (the floor), NWS Door Charge 80 -> 0.63, Demo Charges
  * 150 -> 0.87. A charge without the value (another mod's) throws like a Breaching Charge. */
-typedef int (*ParamsGetIntFn)(const void* list, const char* name, int def);
-static ParamsGetIntFn g_paramsGetInt;
+/* 0.6.3: the game's GetInt is folded into its callers since game version 115: the list is read here the way
+ * ExplosiveCharge_Server::Detonate reads it (a List of { name[32], its FNV-1a hash, float }, matched by the hash) */
+static int32_t o_mpList = -1, o_mpVal = -1; static uint32_t sz_mp;
+static int params_get_int(const unsigned char* list, const char* name, int def)
+{
+    if (!list || o_mpList < 0) return def;
+    const unsigned char* data = *(const unsigned char* const*)(list + o_mpList + 8); int n = *(const int32_t*)(list + o_mpList + 16);
+    if (!data || n <= 0 || n > 1024) return def;
+    uint32_t h = 0x811C9DC5u; for (const char* c = name; *c; c++) { h ^= (unsigned char)*c; h *= 0x01000193u; }
+    for (int i = 0; i < n; i++, data += sz_mp) if (*(const uint32_t*)(data + 32) == h) return (int)*(const float*)(data + o_mpVal);
+    return def;
+}
 static int charge_force(const unsigned char* wpn)   /* 0.4.0: -1 when the charge has no value (another mod's) */
 {
-    if (!wpn || !g_paramsGetInt) return -1;
-    return g_paramsGetInt(wpn, "physicsDetonationForce", -1);
+    if (!wpn || o_mpList < 0) return -1;
+    return params_get_int(wpn, "physicsDetonationForce", -1);
 }
 static float charge_force_k(const unsigned char* wpn)
 {
-    if (!wpn || !g_paramsGetInt) return 1.0f;
-    int force = g_paramsGetInt(wpn, "physicsDetonationForce", 200);
+    if (!wpn || o_mpList < 0) return 1.0f;
+    int force = params_get_int(wpn, "physicsDetonationForce", 200);
     float k = force > 0 ? sqrtf((float)force / 200.0f) : 1.0f;
     k = k < 0.45f ? 0.45f : k > 1.4f ? 1.4f : k;
     static int logs; if (logs++ < 6) LOGV("charge physicsDetonationForce %d: the door is thrown at %.2f of a Breaching Charge's push", force, k);
@@ -620,7 +630,8 @@ static unsigned char* g_doorListS; static unsigned char* g_humansS;
 static int32_t o_doorTimer = -1, o_doorTime = -1, o_curAngle = -1, o_tgtAngle = -1, o_startAngle = -1, o_doorState = -1, o_canClose = -1;
 static int64_t g_stateClosing = 3;
 typedef void (*EntIntFn)(void* self, int what);
-static EntIntFn g_updPathData; static EntityFn g_updFlags, g_updColXform;
+static EntIntFn g_updPathData;
+static SetTransformRawFn g_setTransform;   /* 0.6.3: Entity_Common::SetTransform(origin, axes, scale) */
 struct Kick {
     void* s; uint32_t id; int state;    /* the server door; 0 swinging, 1 free on its hinge */
     int wa; V3 cl, he;                  /* the door's width axis and box */
@@ -683,6 +694,17 @@ static bool door_pose_at(void* s, float ang, V3* o, float m3[9])
     g_ortho(m3);
     return true;
 }
+/* 0.6.3 (the game's update of 2026-12-15, game version 115): a server door put at a pose. 0.1.6 read what Door_Server::Update
+ * ran for one (path data out, SetTransformRaw, flags, path data in, the physics shape, "moved") and called the pieces one by
+ * one; the compiler has since folded two of them (UpdateFlags, UpdateCollisionEntityTransform) into the function that runs
+ * them all, Entity_Common::SetTransform, which Door_Server::Update calls. So do we */
+static void place_door(void* s, const float* o, const float* m3, float scale)
+{
+    if (!g_setTransform) return;
+    opfx_fov_acquire();   /* the line-of-sight thread reads the physics scene */
+    g_setTransform(s, o, m3, scale);   /* ends with the door's own "moved" call */
+    opfx_fov_release();
+}
 static void kick_write(Kick* k)
 {
     void* s = k->s;
@@ -693,14 +715,7 @@ static void kick_write(Kick* k)
         V3 X = rot_y(k->baseA[0], k->phi), Y = rot_y(k->baseA[1], k->phi), Z = rot_y(k->baseA[2], k->phi);
         Q q = r_to_q(X, Y, Z); float qa[4] = { q.x, q.y, q.z, q.w }; g_quatToM3(qa, m3);
     }
-    opfx_fov_acquire();   /* the line-of-sight thread reads the physics scene */
-    g_updPathData(s, 0);
-    g_setTransformRaw(s, &o.x, m3, k->scale);
-    g_updFlags(s);
-    g_updPathData(s, 1);
-    g_updColXform(s);
-    opfx_fov_release();
-    if (g_fovData) g_fovData(s, 2);   /* as the game (code check C1: by name, checked against the vtable at init, not slot 11 blind) */
+    place_door(s, &o.x, m3, k->scale);
     F<float>(s, o_curAngle) = ang; F<float>(s, o_tgtAngle) = ang;
 }
 
@@ -1183,13 +1198,13 @@ static void server_update_post(DK2ML_Regs* r, void* u)
         static int logs; if (logs++ < 6) LOGV("%s door %u pushed shut: a normal closed door again%s", k->hand ? "opened" : k->blast ? "blasted" : "kicked", k->id, o_canClose >= 0 && !F<bool>(s, o_canClose) ? " (the game had it as not closable)" : "");
         close_sound(s, k->id);
         k->s = NULL;
-    } else if (k->state == 2 && o_doorState >= 0 && fabsf(ang) < 15.0f && g_updPathData && g_updFlags) {
+    } else if (k->state == 2 && o_doorState >= 0 && fabsf(ang) < 15.0f && g_updPathData) {
         /* 0.5.11 (the user: "I just had an AI completely run through a door", which looked shut): a loose door that
          * came to rest nearly shut (a hard kick's rebound, a push, a swing to a small angle) was still DOOR_STATE_OPEN,
          * which the game paths straight through. It is shut where it stands now (ajar, as it looks): nothing walks
          * through it, and it is opened (from that angle), kicked or breached like any closed door */
         F<int32_t>(s, o_doorState) = (int32_t)g_stateClosed; F<int32_t>(s, o_doorTimer) = 0; F<float>(s, o_tgtAngle) = ang;
-        opfx_fov_acquire(); g_updPathData(s, 0); g_updFlags(s); g_updPathData(s, 1); opfx_fov_release();
+        opfx_fov_acquire(); g_updPathData(s, 0); g_updPathData(s, 1); opfx_fov_release();
         static int logs; if (logs++ < 6) LOGV("%s door %u came to rest %.0f degrees ajar: shut there (a closed door again)", k->hand ? "opened" : k->blast ? "blasted" : "kicked", k->id, fabsf(ang));
         k->s = NULL;
     }
@@ -1225,13 +1240,12 @@ typedef void* (*FindChildFn)(void* item, const char* name);
 typedef void (*AddChildFn)(void* parent, void* child);
 typedef void (*SetUserDataFn)(void* item, const void* ud, bool b);
 typedef void (*ItemFn)(void* item);
-typedef void (*SliderRangeFn)(void* sl, float a, float b);
 typedef void (*SliderSetFn)(void* sl, float v);
 typedef float (*SliderGetFn)(const void* sl);
 typedef bool (*WpBoolFn)(const void* wp);
 typedef void (*WpFn)(void* wp);
 static FindChildFn g_findChild; static AddChildFn g_addChild; static SetUserDataFn g_setUserData; static ItemFn g_itemShow;
-static SliderRangeFn g_sliderRange; static SliderSetFn g_sliderSet; static SliderGetFn g_sliderGet;
+static int32_t o_slStart = -1, o_slEnd = -1; static SliderSetFn g_sliderSet; static SliderGetFn g_sliderGet;
 typedef void (*WpVisFn)(void*); static WpVisFn g_wpRemoveVis, g_wpUpdateVis;   /* 0.5.16 */
 typedef bool (*GuiBoolFn)(void*); static GuiBoolFn g_anyMenu; static void** g_rendererP;   /* 0.5.15 */
 static WpBoolFn g_wpCanCtrl; static WpFn g_wpSend; static void** g_guiMgr; static void** g_wpPotential;
@@ -1290,6 +1304,7 @@ struct Dial {
     float aFree, sgn, frac, lastSet, sentFrac; bool hasSet;
     V3 from;               /* 0.5.14: where the trooper opens it from, as set up */   /* 0.5.12: the arch on screen this frame; the share of the swing chosen */
     float value; bool hasValue, made;
+    float want; bool gliding; LONGLONG glideT; /* 0.6.5: the share the cursor asks for; the knob glides there */
     void* slider; bool letGo, sentConfirmed;   /* 0.3.1 */
     void* button;                              /* 0.3.3: the confirm button under the dial */
 };
@@ -1377,18 +1392,64 @@ static bool dial_screen(Dial* dl)
     return true;
 }
 static float wrap360(float a) { while (a < 0) a += 360.0f; while (a >= 360.0f) a -= 360.0f; return a; }
+#define DIAL_MIN_FRAC 0.12f   /* 0.3.5: never less than this much open (at 0 the door stayed shut, "open", and was walked through) */
+/* 0.6.5 (the user: "it jumps a lot when moved to the right handside"): the arch runs from the least open to fully open.
+ * Its shut end was 0, so over its last 19 degrees the cursor pulled the knob on and the minimum pushed it back, each frame */
 static float dial_value_of(const Dial* dl, void* s, float ang)
 {
-    (void)s; float f = fabsf(dl->full) > 1.0f ? ang / dl->full : 1.0f; f = f < 0 ? 0 : f > 1 ? 1 : f;
+    (void)s; float f = fabsf(dl->full) > 1.0f ? ang / dl->full : 1.0f;
+    f = (f - DIAL_MIN_FRAC) / (1.0f - DIAL_MIN_FRAC); f = f < 0 ? 0 : f > 1 ? 1 : f;
     return wrap360(dl->aFree + dl->sgn * (DIAL_IN + DIAL_SPAN * f));
 }
-#define DIAL_MIN_FRAC 0.12f   /* 0.3.5: never less than this much open (at 0 the door stayed shut, "open", and was walked through) */
 static float dial_frac_of(const Dial* dl, float value)
 {
     float d = wrap180(value - dl->aFree) * dl->sgn;   /* round from the shut end, on the arch's side */
-    float f = (d - DIAL_IN) / DIAL_SPAN; return f < DIAL_MIN_FRAC ? DIAL_MIN_FRAC : f > 1 ? 1 : f;
+    float f = (d - DIAL_IN) / DIAL_SPAN; f = f < 0 ? 0 : f > 1 ? 1 : f; return DIAL_MIN_FRAC + (1.0f - DIAL_MIN_FRAC) * f;
+}
+/* 0.6.5: one of our dials dragged, in place of Slider::OnCursorMove(slider, cursor), which moves the knob in whole
+ * degrees, flips it to the other end once the cursor is round the back of the arch, and fires the spy camera's event.
+ * Here the knob holds the end it is at while the cursor is off the arch, and glides (dial_glide) to where it points */
+static int32_t o_slBtn = -1, o_btnFocus = -1, o_itemGlobal = -1; static bool g_dialDrag;
+static int slider_move_pre(DK2ML_Regs* r, void* u)
+{
+    (void)u; unsigned char* sl = (unsigned char*)r->rcx; if (!sl) return DK2ML_CALL_ORIGINAL;
+    for (auto& d : g_dials) if (d.wp && d.made && d.slider == sl) {
+        unsigned char* b = F<unsigned char*>(sl, o_slBtn);
+        if (!b || !F<bool>(b, o_btnFocus) || !F<bool>(sl, o_itemAcceptInput)) return DK2ML_CALL_ORIGINAL;   /* not held: the game's own does nothing */
+        float c[2]; uint64_t packed = r->rdx; memcpy(c, &packed, 8);
+        const float* o = &F<float>(sl, o_itemGlobal); float x = c[0] - o[0], y = c[1] - o[1];
+        if (x * x + y * y < 20.0f * 20.0f) return DK2ML_SKIP_ORIGINAL;   /* on the dial's middle a pixel is a wild turn */
+        float turn = wrap180(atan2f(y, x) * 57.2958f - d.aFree) * d.sgn, at = d.gliding ? d.want : d.frac;
+        if (turn < DIAL_IN || turn > DIAL_IN + DIAL_SPAN) d.want = at > (1.0f + DIAL_MIN_FRAC) * 0.5f ? 1.0f : DIAL_MIN_FRAC;
+        else d.want = dial_frac_of(&d, d.aFree + d.sgn * turn);
+        if (!d.gliding) { d.gliding = true; d.glideT = 0; }
+        return DK2ML_SKIP_ORIGINAL;
+    }
+    return DK2ML_CALL_ORIGINAL;
+}
+static void dial_glide(Dial* d)
+{
+    if (!d->gliding) return;
+    LARGE_INTEGER q, f; QueryPerformanceCounter(&q); QueryPerformanceFrequency(&f);
+    float dt = d->glideT ? (float)((double)(q.QuadPart - d->glideT) / (double)f.QuadPart) : 0.016f; d->glideT = q.QuadPart;
+    float left = d->want - d->frac; d->frac += left * (1.0f - expf(-dt / 0.035f));
+    if (d->letGo || fabsf(d->want - d->frac) < 0.002f) { d->frac = d->want; d->gliding = false; }
 }
 static float dial_angle_of(const Dial* dl, void* s, float value) { (void)s; return dl->full * dial_frac_of(dl, value); }
+/* 0.6.4 (the user: "door dial seemed to have moved"): what Slider::SetRange did, as game version 115 has it inside
+ * ActionWP_Client::UpdateVisuals for the spy camera: the range, its start put below its end where it crosses 0/360, and
+ * the arch's picture turned to the range's middle. 0.6.3 only wrote the range, so the arch stayed on the right */
+static int32_t o_slBack = -1, o_imgRO = -1, o_roFlags = -1, o_roFwd = -1, o_roRight = -1;
+static void slider_range(void* sl, float* lo, float* hi)
+{
+    if (*lo > *hi) *lo -= 360.0f;
+    F<float>(sl, o_slStart) = *lo; F<float>(sl, o_slEnd) = *hi;
+    unsigned char* im = F<unsigned char*>(sl, o_slBack); if (!im) return;
+    unsigned char* ro = im + o_imgRO; float a = (*lo + *hi) * 0.5f / 57.2958f, c = cosf(a), s = sinf(a); uint32_t fl = F<uint32_t>(ro, o_roFlags);
+    F<bool>(ro, o_roUpdate) = true;
+    if (!(fl & 8)) F<V3>(ro, o_roFwd) = v3(c, s, 0);
+    if (!(fl & 4)) F<V3>(ro, o_roRight) = v3(s, -c, 0);
+}
 /* the arch's range and the knob, from the share chosen, as the camera now shows the door */
 static void dial_lay(Dial* dl, void* sl)
 {
@@ -1396,7 +1457,7 @@ static void dial_lay(Dial* dl, void* sl)
     y1 = y0 + wrap180(y1 - y0);
     float lo = y0 < y1 ? y0 : y1, hi = y0 < y1 ? y1 : y0;
     if (lo < 0) lo += 360.0f; if (hi < 0) hi += 360.0f;   /* as the game sets the spy camera's */
-    g_sliderRange(sl, lo, hi);
+    slider_range(sl, &lo, &hi);
     float nv = dial_value_of(dl, NULL, dl->full * dl->frac);
     /* 0.5.14 (the user: "depending on the camera angle, i cannot move the arrow"): Slider::SetValue clamps to
      * [start, end] as plain numbers, so where the arch crossed 0/360 on screen the knob was put back at one end every
@@ -1623,7 +1684,8 @@ static void wp_update_post(DK2ML_Regs* r, void* u)
     }
     if (dial_screen(dl)) {   /* 0.5.12: the arch on the door as the camera shows it now; a drag since last frame is the share chosen */
         float v = g_sliderGet(sl);
-        if (dl->hasSet && fabsf(wrap180(v - dl->lastSet)) > 0.3f) dl->frac = dial_frac_of(dl, v);
+        if (g_dialDrag) dial_glide(dl);
+        else if (dl->hasSet && fabsf(wrap180(v - dl->lastSet)) > 0.3f) dl->frac = dial_frac_of(dl, v);
         dial_lay(dl, sl);
     }
     if (dl->button) {   /* 0.3.3: under the dial, shown with it, gone once confirmed */
@@ -1697,18 +1759,6 @@ static int cmd_open_pre(DK2ML_Regs* r, void* u)
     return DK2ML_CALL_ORIGINAL;
 }
 /* 0.3.1: Slider::OnCursorUp: one of our dials let go of (or its knob clicked): the order goes ahead */
-/* 0.5.18 (the user: after a spy camera order is changed to Open, "The arrow is unusable"): whether clicks reach a dial,
- * and what it's set to then. GUI::Item: m_hidden 0x80, m_bAcceptInput 0x90; the slider's knob (m_pButton) 0x3A0 */
-static int slider_down_pre(DK2ML_Regs* r, void* u)
-{
-    (void)u; unsigned char* sl = (unsigned char*)r->rcx; if (!sl) return DK2ML_CALL_ORIGINAL;
-    for (auto& d : g_dials) if (d.wp && d.slider == sl) {
-        static int logs; if (logs++ < 30) api->Log("open dial: order %u's dial clicked (hidden %d, takes input %d, knob %p, made %d, door %u)", d.wp, sl[0x80], sl[0x90], *(void**)(sl + 0x3A0), d.made, d.door);
-        return DK2ML_CALL_ORIGINAL;
-    }
-    static int logs2; if (logs2++ < 10) api->Log("open dial: a slider not ours clicked (%p)", sl);
-    return DK2ML_CALL_ORIGINAL;
-}
 static int slider_up_pre(DK2ML_Regs* r, void* u)
 {
     (void)u; void* sl = (void*)r->rcx;
@@ -2124,12 +2174,7 @@ static void half_settle(void)
         F<int32_t>(s, o_doorState) = (int32_t)g_stateClosed; F<int32_t>(s, o_doorTimer) = 0;
         Kick* k = kick_find(s, h.id); if (k) k->s = NULL;
         V3 o; alignas(16) float m3[16];
-        if (door_pose_at(s, ang, &o, m3)) {
-            opfx_fov_acquire();
-            g_updPathData(s, 0); g_setTransformRaw(s, &o.x, m3, F<float>(s, o_scale)); g_updFlags(s); g_updPathData(s, 1); g_updColXform(s);
-            opfx_fov_release();
-            if (g_fovData) g_fovData(s, 2);
-        }
+        if (door_pose_at(s, ang, &o, m3)) place_door(s, &o.x, m3, F<float>(s, o_scale));   /* 0.6.3: called two functions the game no longer has */
         F<float>(s, o_curAngle) = ang; F<float>(s, o_tgtAngle) = ang;
         h.settled = true;
         static int logs; if (logs++ < 6) LOGV("door %u: a failed breach: jammed %.0f degrees ajar, shut there (kick it)", h.id, ang);
@@ -2323,8 +2368,11 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
     g_gameClient = (void**)api->ResolveSymbol("g_pGameClient");
     g_raycast = (RaycastFn)api->ResolveSymbol("?RaycastClosestHit@CollisionWorld@@QEBA_NAEBUsRaycastParams@1@AEAUsRaycastResult@1@@Z");
     g_raycastRaw = g_raycast; if (g_raycast) g_raycast = locked_raycast;
-    g_paramsGetInt = (ParamsGetIntFn)api->ResolveSymbol("?GetInt@ModifiableParamsList@@QEBAHPEBDH@Z");
-    if (!g_paramsGetInt) api->Log("ModifiableParamsList::GetInt not found: every charge throws a door like a Breaching Charge");
+    o_mpList = api->GetFieldOffset("ModifiableParamsList", "params"); o_mpVal = api->GetFieldOffset("ModifiableParamsList::sValue", "val");
+    sz_mp = api->GetTypeSize("ModifiableParamsList::sValue");
+    if (o_mpList < 0 || o_mpVal != 36 || sz_mp != 40 || api->GetTypeSize("StaticString<32>") != 36) {
+        api->Log("a charge's force not found (list %d, value %d, %u bytes): every charge throws a door like a Breaching Charge", o_mpList, o_mpVal, sz_mp); o_mpList = -1;
+    }
     g_quatToM3 = (QuatToM3Fn)api->ResolveSymbol("?GetAsMatrix@Quat@@QEBAXAEAVMatrix3@@@Z");
     g_setTransformRaw = (SetTransformRawFn)api->ResolveSymbol("?SetTransformRaw@Entity_Common@@AEAAXAEBVVector3@@AEBVMatrix3@@M@Z");
     const int32_t need[] = { o_id, o_origin, o_left, o_up, o_fwd, o_scale, o_min, o_max, o_health, o_gcCol, o_srcOrigin, o_dstOrigin, o_srcRot, o_dstRot,
@@ -2356,8 +2404,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
     if (api->GetTypeSize("Matrix") != 64 || api->GetTypeSize("Matrix3") != 36) { api->Log("Matrix sizes %u %u: kicked doors use the hinge-edge turn", api->GetTypeSize("Matrix"), api->GetTypeSize("Matrix3")); g_doorTf = NULL; }
     else if (!g_doorTf || !g_ortho || o_initPos < 0 || o_initOri < 0) api->Log("the game's door pose not found: kicked doors use the hinge-edge turn");
     g_updPathData = (EntIntFn)api->ResolveSymbol("?UpdatePathfindingData@Entity_Common@@IEAAXH@Z");
-    g_updFlags = (EntityFn)api->ResolveSymbol("?UpdateFlags@Entity_Common@@AEAAXXZ");
-    g_updColXform = (EntityFn)api->ResolveSymbol("?UpdateCollisionEntityTransform@Entity_Common@@AEAAXXZ");
+    g_setTransform = (SetTransformRawFn)api->ResolveSymbol("?SetTransform@Entity_Common@@QEAAXAEBVVector3@@AEBVMatrix3@@M@Z");
     g_cmdStun = (CmdStunFn)api->ResolveSymbol("?CmdStun@Human_Server@@QEAAXH@Z");
     o_humanType = api->GetFieldOffset("Human_Server", "m_humanType");
     if (api->GetEnumValue("eHumanType", "HUMAN_GOODGUY", &g_goodguy) != DK2ML_OK) { g_goodguy = 0; o_humanType = -1; }
@@ -2368,8 +2415,8 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
         if (fn && vt && vt[0x58 / 8] == fn) g_fovData = (FovDataFn)fn;
         else api->Log("kicked doors won't tell line of sight they moved: UpdateFOVData %p, vtable %p", fn, (void*)vt);
     }
-    if (o_doorTimer < 0 || o_curAngle < 0 || o_tgtAngle < 0 || !g_updPathData || !g_updFlags || !g_updColXform || !fovOk)
-        api->Log("kicked doors won't bounce: missing timer %d angles %d %d, functions %p %p %p, line-of-sight lock %d", o_doorTimer, o_curAngle, o_tgtAngle, (void*)g_updPathData, (void*)g_updFlags, (void*)g_updColXform, (int)fovOk);
+    if (o_doorTimer < 0 || o_curAngle < 0 || o_tgtAngle < 0 || !g_updPathData || !g_setTransform || !fovOk)
+        api->Log("kicked doors won't bounce: missing timer %d angles %d %d, functions %p %p, line-of-sight lock %d", o_doorTimer, o_curAngle, o_tgtAngle, (void*)g_updPathData, (void*)g_setTransform, (int)fovOk);
     else if (!hook("Door_Server::Open", open_pre, open_post) || !hook("Door_Server::Update", server_update_pre, server_update_post)) api->Log("kicked doors won't bounce");
     engaged_init();
     /* 0.5.0: doors broken in half */
@@ -2412,7 +2459,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
         g_addChild = (AddChildFn)api->ResolveSymbol("?AddChild@Item@GUI@@QEAAXPEAV12@@Z");
         g_setUserData = (SetUserDataFn)api->ResolveSymbol("?SetUserData@Item@GUI@@UEAAXAEBUsUserData@2@_N@Z");
         g_itemShow = (ItemFn)api->ResolveSymbol("?Show@Item@GUI@@UEAAXXZ");
-        g_sliderRange = (SliderRangeFn)api->ResolveSymbol("?SetRange@Slider@GUI@@QEAAXMM@Z");
+        o_slStart = api->GetFieldOffset("GUI::Slider", "m_start"); o_slEnd = api->GetFieldOffset("GUI::Slider", "m_end");
+        o_slBack = api->GetFieldOffset("GUI::Slider", "m_pBackground"); o_imgRO = api->GetFieldOffset("GUI::StaticImage", "m_renderObject");
+        o_roFlags = api->GetFieldOffset("RenderObject2D", "flags"); o_roFwd = api->GetFieldOffset("RenderObject2D", "forward");
+        o_roRight = api->GetFieldOffset("RenderObject2D", "right"); o_roUpdate = api->GetFieldOffset("RenderObject2D", "bNeedsUpdate");
         g_sliderSet = (SliderSetFn)api->ResolveSymbol("?SetValue@Slider@GUI@@QEAAXM@Z");
         g_sliderGet = (SliderGetFn)api->ResolveSymbol("?GetValue@Slider@GUI@@QEBAMXZ");
         g_wpCanCtrl = (WpBoolFn)api->ResolveSymbol("?Net_CanLocalClientControl@ActionWP_Client@@QEBA_NXZ");
@@ -2422,7 +2472,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
                         && api->GetTypeSize("sActionWP") >= 0x2C;
         bool serverOk = fieldsOk && o_swAction >= 0 && o_doorState >= 0 && o_tgtAngle >= 0;
         bool dialOk = fieldsOk && o_wpAction >= 0 && o_wpSlider >= 0 && o_actDir >= 0 && o_actOrigin >= 0 && o_guiRoot >= 0 && g_findChild && g_addChild &&
-                      g_setUserData && g_itemShow && g_sliderRange && g_sliderSet && g_sliderGet && g_wpCanCtrl && g_wpSend && g_guiMgr && g_doorTf && g_ortho;
+                      g_setUserData && g_itemShow && o_slStart >= 0 && o_slEnd >= 0 && o_slBack >= 0 && o_imgRO >= 0 && o_roFlags >= 0 && o_roFwd >= 0 && o_roRight >= 0 && o_roUpdate >= 0 && g_sliderSet && g_sliderGet && g_wpCanCtrl && g_wpSend && g_guiMgr && g_doorTf && g_ortho;
         if (!serverOk) api->Log("Open orders: no angles, no loose doors (fields %d, server %d %d %d)", (int)fieldsOk, o_swAction, o_doorState, o_tgtAngle);
         else {
             if (!hook("?ActionDoorOpen@ActionWP_Server@@IEAA_NXZ", action_open_pre, NULL)) api->Log("Open orders: no angles, no loose doors");
@@ -2430,8 +2480,10 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
                       default_action_pre, default_action_post)) api->Log("loose doors: Open not offered");
             if (!dialOk) api->Log("Open orders: no dial (a GUI or order piece of this game build not found)");
             else if (!hook("?Update@ActionWP_Client@@UEAAXH@Z", wp_update_pre, wp_update_post)) api->Log("Open orders: no dial");
-            else if (!hook("?OnCursorDown@Slider@GUI@@UEAAXVVector2@@@Z", slider_down_pre, NULL) && false) {}
-            else if (!(g_dialWaits = hook("?OnCursorUp@Slider@GUI@@UEAAXVVector2@@@Z", slider_up_pre, NULL))) api->Log("Open orders: the dial can't be let go of, so Open orders don't wait for it");
+            else if (o_slBtn = api->GetFieldOffset("GUI::Slider", "m_pButton"), o_btnFocus = api->GetFieldOffset("GUI::Button", "m_hasFocus"),
+                     o_itemGlobal = api->GetFieldOffset("GUI::Item", "m_globalOrigin"),
+                     g_dialDrag = o_slBtn >= 0 && o_btnFocus >= 0 && o_itemGlobal >= 0 && o_itemAcceptInput >= 0 && hook("?OnCursorMove@Slider@GUI@@UEAAXVVector2@@@Z", slider_move_pre, NULL),
+                     !(g_dialWaits = hook("?OnCursorUp@Slider@GUI@@UEAAXVVector2@@@Z", slider_up_pre, NULL))) api->Log("Open orders: the dial can't be let go of, so Open orders don't wait for it");
             else {   /* 0.3.3: the confirm button */
                 if (!hook("?CmdQueueDoorOpen@Human_Server@@QEAAXPEAVDoor_Server@@_N@Z", queue_open_pre, NULL)) api->Log("open dial: troopers may play the opening animation while the dial is up");
                 o_cmdTarget = api->GetFieldOffset("Human_Server::sCommand", "target"); o_cmdV1 = api->GetFieldOffset("Human_Server::sCommand", "v1");
@@ -2453,7 +2505,7 @@ DK2ML_EXPORT int DK2ML_PluginInit(const DK2ML_API* a, const DK2ML_PluginInfo* in
                 g_setVisible = (SetVisibleFn)api->ResolveSymbol("?SetVisible@Item@GUI@@UEAAX_N@Z");
                 o_itemOrigin = api->GetFieldOffset("GUI::Item", "m_localOrigin"); o_itemHidden = api->GetFieldOffset("GUI::Item", "m_hidden");
                 o_btnRO = api->GetFieldOffset("GUI::Button", "m_renderObjects"); o_roScale = api->GetFieldOffset("RenderObject2D", "scale");
-                o_roUpdate = api->GetFieldOffset("RenderObject2D", "bNeedsUpdate"); o_itemSize = api->GetFieldOffset("GUI::Item", "m_size");
+                o_itemSize = api->GetFieldOffset("GUI::Item", "m_size");
                 sz_ro = api->GetTypeSize("RenderObject2D");
                 if (api->GetEnumValue("GUI::Item::eItemEventType", "EVENT_CLICK", &g_evClick) != DK2ML_OK) g_evClick = 2;
                 g_buttonOk = g_btnTex && g_texLoad && g_texMgrP && g_deleteItem && g_setOrigin && g_setVisible && o_itemOrigin >= 0 && o_itemHidden >= 0 &&
